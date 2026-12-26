@@ -1,0 +1,230 @@
+import { createFileRoute } from '@tanstack/react-router';
+import { useState } from 'react';
+import {
+  Button,
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxLabel,
+  ComboboxList,
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+  Field,
+  FieldDescription,
+  FieldLabel,
+  Input,
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+  PopoverTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+  Tabs,
+  TabsList,
+  TabsPanel,
+  TabsTab,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  toast,
+} from '../components/ui';
+
+const hallOptions = [
+  { value: 'hall-a', label: 'Зал «А» — 40 мест' },
+  { value: 'hall-b', label: 'Зал «Б» — 25 мест' },
+  { value: 'hall-c', label: 'Зал «В» — 15 мест' },
+];
+
+function UiKitPage() {
+  const [confirmedActionCount, setConfirmedActionCount] = useState(0);
+
+  return (
+    <div className="flex flex-col gap-xl">
+      <header className="flex flex-col gap-sm">
+        <p className="text-sm font-semibold tracking-wide text-primary uppercase">Дизайн-система</p>
+        <h1 className="text-3xl font-bold text-foreground">UI-кит</h1>
+        <p className="max-w-2xl text-base text-muted-foreground">
+          Базовые компоненты на поведениях UI SDK и Tailwind-токенах из
+          <code className="mx-1 rounded-control bg-muted px-1.5 py-0.5 text-sm text-foreground">
+            design-system/hall-booking/MASTER.md
+          </code>
+          . Страницы собираются только из этих компонентов.
+        </p>
+      </header>
+
+      <section className="rounded-card border border-border bg-card p-lg shadow-sm">
+        <h2 className="text-lg font-semibold text-foreground">Кнопки</h2>
+        <div className="mt-md flex flex-wrap items-center gap-md">
+          <Button>Основное действие</Button>
+          <Button variant="secondary">Вторичное</Button>
+          <Button variant="ghost">Призрачное</Button>
+          <Button variant="destructive">Удалить</Button>
+          <Button size="sm">Компактная</Button>
+          <Button disabled>Недоступна</Button>
+        </div>
+      </section>
+
+      <section className="rounded-card border border-border bg-card p-lg shadow-sm">
+        <h2 className="text-lg font-semibold text-foreground">Поля ввода</h2>
+        <div className="mt-md grid max-w-md gap-md">
+          <Field name="hallName">
+            <FieldLabel>Название зала</FieldLabel>
+            <Input placeholder="Например, Зал «А»" />
+            <FieldDescription>Отображается в календаре и на публичной странице.</FieldDescription>
+          </Field>
+        </div>
+      </section>
+
+      <section className="rounded-card border border-border bg-card p-lg shadow-sm">
+        <h2 className="text-lg font-semibold text-foreground">Диалог, поповер и подсказка</h2>
+        <div className="mt-md flex flex-wrap items-center gap-md">
+          <Dialog>
+            <DialogTrigger>Открыть диалог</DialogTrigger>
+            <DialogBackdrop />
+            <DialogContent>
+              <div className="flex flex-col gap-md">
+                <div>
+                  <DialogTitle>Отменить бронирование?</DialogTitle>
+                  <DialogDescription>
+                    Слот сразу станет свободным для других клиентов.
+                  </DialogDescription>
+                </div>
+                <div className="flex justify-end gap-sm">
+                  <DialogClose>Назад</DialogClose>
+                  <DialogClose value="confirm">Отменить бронь</DialogClose>
+                </div>
+              </div>
+            </DialogContent>
+          </Dialog>
+
+          <Popover>
+            <PopoverTrigger>Подробнее о тарифе</PopoverTrigger>
+            <PopoverContent>
+              <PopoverTitle>Будни после 18:00</PopoverTitle>
+              <PopoverDescription>
+                Правило действует для бронирований от 2 часов в зале «А».
+              </PopoverDescription>
+              <PopoverClose className="mt-md">Понятно</PopoverClose>
+            </PopoverContent>
+          </Popover>
+
+          <Tooltip>
+            <TooltipTrigger>Наведите на подсказку</TooltipTrigger>
+            <TooltipContent>Стоимость рассчитывается автоматически</TooltipContent>
+          </Tooltip>
+        </div>
+      </section>
+
+      <section className="grid gap-lg md:grid-cols-2">
+        <div className="rounded-card border border-border bg-card p-lg shadow-sm">
+          <h2 className="text-lg font-semibold text-foreground">Выпадающий список</h2>
+          <div className="mt-md max-w-sm">
+            <Select>
+              <SelectLabel>Зал</SelectLabel>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {hallOptions.map((hallOption) => (
+                  <SelectItem key={hallOption.value} value={hallOption.value}>
+                    {hallOption.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="mt-lg max-w-sm">
+            <Combobox>
+              <ComboboxLabel>Поиск зала</ComboboxLabel>
+              <ComboboxInput placeholder="Начните вводить название…" />
+              <ComboboxContent>
+                <ComboboxEmpty>Залы не найдены</ComboboxEmpty>
+                <ComboboxList>
+                  {hallOptions.map((hallOption) => (
+                    <ComboboxItem key={hallOption.value} value={hallOption.value}>
+                      {hallOption.label}
+                    </ComboboxItem>
+                  ))}
+                </ComboboxList>
+              </ComboboxContent>
+            </Combobox>
+          </div>
+        </div>
+
+        <div className="rounded-card border border-border bg-card p-lg shadow-sm">
+          <h2 className="text-lg font-semibold text-foreground">Уведомления</h2>
+          <div className="mt-md flex flex-wrap gap-md">
+            <Button
+              onClick={() => {
+                toast('Бронь подтверждена', {
+                  description: 'Зал «А», будни 10:00–12:00',
+                });
+              }}
+            >
+              Показать уведомление
+            </Button>
+          </div>
+        </div>
+      </section>
+
+      <section className="rounded-card border border-border bg-card p-lg shadow-sm">
+        <h2 className="text-lg font-semibold text-foreground">Вкладки</h2>
+        <div className="mt-md">
+          <Tabs defaultValue="calendar">
+            <TabsList aria-label="Разделы админки">
+              <TabsTab value="calendar">Календарь</TabsTab>
+              <TabsTab value="pricing">Тарифы</TabsTab>
+              <TabsTab value="integrations">Интеграции</TabsTab>
+            </TabsList>
+            <TabsPanel value="calendar">Единый календарь всех залов (этап 6).</TabsPanel>
+            <TabsPanel value="pricing">Тарифные правила и расчёт стоимости (этап 5).</TabsPanel>
+            <TabsPanel value="integrations">Webhooks, API-ключи и mock-сервис (этап 9).</TabsPanel>
+          </Tabs>
+        </div>
+      </section>
+
+      <section className="rounded-card border border-border bg-card p-lg shadow-sm">
+        <h2 className="text-lg font-semibold text-foreground">Кнопка с подтверждением</h2>
+        <p className="mt-sm text-sm text-muted-foreground">
+          UI SDK Button держит фокус и блокирует повторные нажатия, пока действие не завершится.
+        </p>
+        <div className="mt-md">
+          <Button
+            variant="secondary"
+            onClick={async () => {
+              await new Promise((resolve) => setTimeout(resolve, 600));
+              setConfirmedActionCount((currentCount) => currentCount + 1);
+            }}
+          >
+            Выполнить действие
+          </Button>
+          <span className="ml-md text-sm text-muted-foreground">
+            Выполнено раз: {confirmedActionCount}
+          </span>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/**
+ * UI kit route that previews the shared `components/ui` building blocks.
+ *
+ * @remarks See {@link http://localhost:3002/docs/contributing#tailwind-and-ui-sdk | Tailwind and UI SDK conventions}.
+ */
+export const Route = createFileRoute('/ui-kit')({
+  component: UiKitPage,
+});

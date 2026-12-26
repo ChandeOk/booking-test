@@ -1,0 +1,192 @@
+---
+title: Правила разработки
+description: Скиллы, обязательные правила кода, TSDoc со ссылками на документацию, тесты и соглашения по Tailwind и UI SDK
+---
+
+Эта страница фиксирует правила из этапа 1. Они обязательны для каждого следующего этапа и
+продублированы в корневом `AGENTS.md`.
+
+## Скиллы
+
+Проектные скиллы установлены через официальные CLI и зафиксированы в репозитории:
+
+| Скилл | Где лежит | Источник | Когда использовать |
+| --- | --- | --- | --- |
+| `tanstack-router` | `.agents/skills/tanstack-router` | `tanstack-skills/tanstack-skills` (skills.sh) | маршруты, search params, `beforeLoad`-guards, интеграция с Query |
+| `tanstack-query` | `.agents/skills/tanstack-query` | `tanstack-skills/tanstack-skills` (skills.sh) | query-ключи, мутации, инвалидация, кэш |
+| `vercel-react-best-practices` | `.agents/skills/vercel-react-best-practices` | `vercel-labs/agent-skills` (skills.sh) | React latest: производительность, хуки, рендер |
+| `vercel-composition-patterns` | `.agents/skills/vercel-composition-patterns` | `vercel-labs/agent-skills` (skills.sh) | композиция компонентов, React 19 API |
+| `ui-sdk` | `.agents/skills/ui-sdk` | `vercel-labs/ui` (skills.sh) | компоненты и поведения `@ui-sdk/core` + `@ui-sdk/react` |
+| `ui-ux-pro-max` | `.opencode/skills/ui-ux-pro-max` | `ui-ux-pro-max-cli` (https://www.uupm.cc/) | дизайн-система, палитра, типографика, UX-ревью |
+
+Скиллы `vercel-react-best-practices` и `vercel-composition-patterns` вместе закрывают требование
+«React (latest)». Версии источников зафиксированы в `skills-lock.json` (для skills.sh) и в
+`.opencode/skills/ui-ux-pro-max/SKILL.md`; после установки `ui-ux-pro-max-cli` в проекте оставлен
+только сам скилл `ui-ux-pro-max` (дополнительные шаблоны баннеров/слайдов удалены как не относящиеся
+к прототипу).
+
+Правила использования:
+
+- Перед работой над web-этапами агент обязан ссылаться на `tanstack-router` и `tanstack-query`;
+  UI-задачи и UX-аудит — со ссылкой на `ui-sdk` и `ui-ux-pro-max`.
+- Перед использованием UI SDK читать `node_modules/@ui-sdk/react/docs/llms.txt` (индекс документации
+  установленной версии) и страницу конкретного компонента.
+- Для дизайн-токенов и UX-правил источник правды — `design-system/hall-booking/MASTER.md`.
+- `ui-ux-pro-max` установлен для OpenCode через `pnpm dlx ui-ux-pro-max-cli init --ai opencode`;
+  повторная установка может перезаписать каталоги — держите только `ui-ux-pro-max`.
+
+## Обязательные правила кода
+
+1. **Без вложенных тернарных операторов.** Вложенные `?:` запрещены. Вместо них — `if/else`,
+   `switch`, функции-мапперы или ранние возвраты. Правило проверяется Biome (`style/noNestedTernary`,
+   уровень `error`) и командой `pnpm lint`.
+2. **Документация Fumadocs.** Каждый этап `ROADMAP.md` отражается страницей или разделом в
+   `apps/docs/content/docs` в том же этапе, что и код. Этап не считается завершённым без страницы
+   документации.
+3. **TSDoc со ссылкой на доку.** Каждая функция, метод и React-хук аннотируются TSDoc с
+   `{@link http://localhost:3002/docs/...}` на релевантную страницу (см. [TSDoc и ссылки](#tsdoc)).
+4. **Тесты на логику бронирования и пересечений.** Доменная логика покрывается unit-тестами Vitest:
+   бронирование и пересечения, доступность слотов, расчёт стоимости, скидки, OTP, идемпотентность.
+   Чистые функции выносятся из NestJS-сервисов в отдельные модули, чтобы тестироваться без БД.
+5. **Понятные имена переменных.** Только доменные имена: `bookingStartsAt`, `hallWorkingHours`,
+   `pricingRule`, `promoCode`, `webhookDelivery`. Запрещены абстрактные `data`, `item`, `obj`,
+   `temp`, `val`, `arr`, `res` (исключение — `item` в публичных API UI SDK). Булевы — с префиксами
+   `is/has/can`, функции — с глаголом, коллекции — во множественном числе.
+6. **Дополнительно.**
+   - strict TypeScript, без `any`, с `noUncheckedIndexedAccess`;
+   - внешние входы (HTTP-тела, env, query, webhook payloads) валидируются только Zod-схемами из
+     `packages/contracts` (или локальными env-схемами приложения);
+   - любой запрос к тенантным данным скоупится по `business_id` и проверяет membership;
+   - код, имена, TSDoc, комментарии — на английском; UI и документация — на русском;
+   - комментарии в коде — только там, где без них легко ошибиться (причина, обход бага, trade-off);
+   - коммиты — Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:` ...), один коммит на этап.
+
+### Глоссарий доменных терминов
+
+| Термин | Значение |
+| --- | --- |
+| `business` | компания-арендодатель (тенант платформы) |
+| `hall` | зал (арендуемое помещение) |
+| `slot` | свободный или занятый интервал времени зала |
+| `booking` | бронирование зала клиентом на интервал `[startsAt, endsAt)` |
+| `pricingRule` | тарифное правило (зал, день недели, время суток, порог длительности, ставка) |
+| `promoCode` | промокод со скидкой (процент или фиксированная сумма) |
+| `webhookDelivery` | запись журнала исходящей доставки webhook-события |
+| `businessMember` | участник бизнеса с ролью (`owner`, `admin`) |
+
+### Дефолты бизнеса (этапы 2–4)
+
+Таймзона по умолчанию — `Europe/Moscow`, валюта — RUB (суммы хранятся в копейках), телефон — +7,
+рабочие дни — 10:00–22:00, базовый тариф — 1500 ₽/час (в seed и подсказках онбординга).
+
+## TSDoc и ссылки на документацию [#tsdoc]
+
+Базовый URL документации в прототипе — `http://localhost:3002/docs`. Формат ссылки:
+`{@link http://localhost:3002/docs/<раздел>/<страница>#<anchor> | Текст ссылки}`.
+
+```ts
+/**
+ * Calculates the base price of a booking interval split by pricing rule segments.
+ *
+ * @param bookingInterval - Half-open interval [startsAt, endsAt) in UTC.
+ * @param pricingRules - Pricing rules configured for the hall.
+ * @returns Base amount in minor units (kopecks) with per-segment breakdown.
+ * @throws {PricingRuleMissingError} When no rule covers part of the interval.
+ * @remarks See {@link http://localhost:3002/docs/features/pricing#algorithm | Pricing algorithm}.
+ */
+export function calculateBookingPrice(bookingInterval, pricingRules) {
+  // ...
+}
+```
+
+Карта «модуль → страница документации» (пополняется с каждым этапом):
+
+| Модуль / файл | Страница документации |
+| --- | --- |
+| `apps/api/src/config/env.ts` | `/docs/getting-started#environment` |
+| `apps/api/src/health/*`, `packages/contracts/src/health.ts` | `/docs/getting-started#health-check` |
+| `apps/api/src/database/*` | `/docs/getting-started#database`, `/docs/architecture/overview` |
+| `apps/mock-external/**` | `/docs/getting-started#mock-external` |
+| `apps/web/src/components/ui/**` | `/docs/contributing#tailwind-and-ui-sdk` |
+| `apps/web/src/lib/*`, `apps/web/src/router.tsx`, маршруты | `/docs/contributing#frontend-conventions` |
+
+Для стабильных якорей используйте явный идентификатор заголовка: `## Заголовок [#health-check]`.
+Ссылки `@link` должны вести на существующие страницы и якоря; при переносе раздела — обновляйте
+TSDoc в том же коммите.
+
+## Tailwind и UI SDK [#tailwind-and-ui-sdk]
+
+Дизайн-система:
+
+- источник токенов — `design-system/hall-booking/MASTER.md` (сгенерирован `ui-ux-pro-max`:
+  стиль Minimalism & Swiss Style, светлая тема, основной цвет `#2563EB`, акцент/CTA `#EA580C`,
+  шрифт Plus Jakarta Sans, стандартная плотность);
+- токены перенесены в `@theme` файла `apps/web/src/styles/global.css` (цвета, шрифты, отступы
+  `xs`–`3xl`, радиусы `control`/`card`, тени `sm`–`xl`). Используйте утилиты на их основе:
+  `bg-card`, `text-muted-foreground`, `border-border`, `rounded-card`, `rounded-control`, `p-md`,
+  `shadow-sm` и т. д.;
+- изменения токенов — сначала в `MASTER.md` (или через повторный запрос `ui-ux-pro-max`), затем в
+  `@theme`, затем в компонентах;
+- иконки — SVG-компоненты `lucide-react`, без эмодзи;
+- анимации — 150–250 мс, уважайте `prefers-reduced-motion` (глобальное правило уже включено);
+- у кликабельных элементов — `cursor-pointer`, у интерактивных — видимый `:focus-visible`.
+
+Компоненты:
+
+- Все базовые интерактивные компоненты живут в `apps/web/src/components/ui`: `Button`,
+  `Field`/`FieldLabel`/`FieldDescription`/`FieldError`/`Input`, `Dialog*`, `Popover*`, `Select*`,
+  `Combobox*`, `Tabs*`, `ToastRegion` + `toast`, `Tooltip*`. Страницы и фичи импортируют их только из
+  `components/ui` (баррель `index.ts`), напрямую из `@ui-sdk/react/*` — только сами обёртки.
+- В основе — поведения UI SDK: клавиатура, фокус, ARIA, top layer и закрытие поповеров. Не пишите
+  `role="dialog"`, `role="tablist"`, `role="menu"` и т. п. вручную, если для этого есть компонент
+  UI SDK.
+- Стилизация состояний — по data-атрибутам частей (`data-open`, `data-selected`, `data-highlighted`,
+  `data-placeholder`, `data-disabled`, `data-starting-style`, `data-ending-style`), а не по
+  сгенерированным id или inline-стилям.
+- Порядок импортов в глобальном CSS обязателен: сначала `@import "@ui-sdk/core/layer.css";`, затем
+  `@import "tailwindcss";` (иначе CSS-слой UI SDK перекроет ваши утилиты).
+- Всегда называйте контролы: `FieldLabel`, `SelectLabel`, `DialogTitle` или `aria-label` для
+  иконочных кнопок.
+- Витрина компонентов — маршрут `/ui-kit`; новую обёртку добавляйте туда же.
+
+Пример страницы с базовыми компонентами:
+
+```tsx
+<Dialog>
+  <DialogTrigger>Отменить бронь</DialogTrigger>
+  <DialogBackdrop />
+  <DialogContent>
+    <DialogTitle>Отменить бронирование?</DialogTitle>
+    <DialogDescription>Слот сразу станет свободным.</DialogDescription>
+    <DialogClose value="confirm">Отменить</DialogClose>
+  </DialogContent>
+</Dialog>
+```
+
+Как добавить новый компонент: прочитайте `node_modules/@ui-sdk/react/docs/llms.txt` и страницу
+нужного компонента (`docs/components/<name>.md`), создайте обёртку в `components/ui` с Tailwind-
+классами и TSDoc, добавьте пример на `/ui-kit`. Если компонента нет в UI SDK — соберите его на
+поведениях из `@ui-sdk/core` (см. раздел `core.md` документации пакета), не пишите ARIA вручную.
+
+## Frontend-соглашения [#frontend-conventions]
+
+- Маршруты — файлы в `apps/web/src/routes` (file-based TanStack Router; `routeTree.gen.ts`
+  генерируется плагином и коммитится). Корневой маршрут `__root.tsx` содержит общий layout,
+  `ToastRegion` и devtools (только в dev).
+- Серверное состояние — TanStack Query: `QueryClient` создаётся `createAppQueryClient()`
+  (`staleTime` 30 c, один retry, без refetch по фокусу окна). Query-ключи и мутации группируются по
+  фиче; после мутаций инвалидируйте связанные запросы.
+- Утилита классов — `cn` из `apps/web/src/lib/cn.ts`; для кнопки-ссылки используйте
+  `buttonClassName({ variant, size })`.
+- Тексты интерфейса — на русском, без англицизмов в видимых подписях; ошибки API показываются
+  понятными сообщениями.
+- Хуки и функции-хелперы получают TSDoc со ссылкой `@link` на эту страницу или страницу фичи.
+
+## Workflow этапа
+
+1. Сверьтесь с `ROADMAP.md`: выберите этап и его шаги.
+2. Код: следуйте правилам выше и подключённым скиллам.
+3. Unit-тесты на новую/изменённую доменную логику (`pnpm test`).
+4. Документация: страница(ы) Fumadocs для этапа + TSDoc с `@link` у новых/изменённых функций.
+5. Ручная проверка сценария (через Docker Compose) и обновление чекбоксов `ROADMAP.md`.
+6. Коммит этапа в формате Conventional Commits.

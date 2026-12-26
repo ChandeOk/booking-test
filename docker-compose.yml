@@ -1,0 +1,92 @@
+name: test-booking
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:-postgres:17-alpine}
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-booking}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-booking}
+      POSTGRES_DB: ${POSTGRES_DB:-booking}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-booking} -d ${POSTGRES_DB:-booking}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    networks:
+      - booking
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_URL: postgresql://${POSTGRES_USER:-booking}:${POSTGRES_PASSWORD:-booking}@postgres:5432/${POSTGRES_DB:-booking}
+      WEB_ORIGIN: http://localhost:${WEB_PORT:-3001}
+      TEST_OTP_CODE: ${TEST_OTP_CODE:-0000}
+    ports:
+      - "${API_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    networks:
+      - booking
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - "${WEB_PORT:-3001}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - booking
+
+  docs:
+    build:
+      context: .
+      dockerfile: apps/docs/Dockerfile
+    environment:
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: "1"
+    ports:
+      - "${DOCS_PORT:-3002}:3002"
+    networks:
+      - booking
+
+  mock-external:
+    build:
+      context: .
+      dockerfile: apps/mock-external/Dockerfile
+    environment:
+      NODE_ENV: production
+      PORT: 3003
+      API_BASE_URL: http://api:3000
+    ports:
+      - "${MOCK_EXTERNAL_PORT:-3003}:3003"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - booking
+
+volumes:
+  postgres_data:
+
+networks:
+  booking:
+    driver: bridge

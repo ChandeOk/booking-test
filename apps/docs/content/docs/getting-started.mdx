@@ -1,0 +1,190 @@
+---
+title: Быстрый старт
+description: Локальный запуск прототипа через Docker Compose, адреса сервисов, переменные окружения и диагностика
+---
+
+## Требования
+
+- Docker Engine 24+ и Docker Compose v2 (для запуска прототипа одной командой).
+- Node.js 24 и pnpm 12.31 (для локальной разработки вне контейнеров; версия pnpm зафиксирована в
+  `packageManager` корневого `package.json`).
+
+## Запуск через Docker Compose
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+После сборки и старта сервисов проверьте API:
+
+```bash
+curl http://localhost:3000/api/health
+```
+
+Ожидаемый ответ `200 OK`:
+
+```json
+{ "status": "ok", "database": "up", "timestamp": "2026-12-26T09:00:00.000Z" }
+```
+
+Сервисы и адреса:
+
+| Сервис | Адрес | Назначение |
+| --- | --- | --- |
+| `web` | http://localhost:3001 | SPA администратора и клиентов: `/`, `/ui-kit` (далее — админка, публичное бронирование, личный кабинет) |
+| `api` | http://localhost:3000/api | NestJS API, health-check — `/api/health` |
+| `docs` | http://localhost:3002/docs | Эта документация (Fumadocs) |
+| `mock-external` | http://localhost:3003 | Имитация внешней системы (интеграции появятся в этапе 9) |
+| `postgres` | `localhost:5432` | PostgreSQL 17; используется сервисами внутри сети Compose |
+
+Как это устроено:
+
+- `postgres` — `postgres:17-alpine` с healthcheck `pg_isready` и volume `postgres_data`.
+- `api` собирается multi-stage из `apps/api/Dockerfile`; при старте команда контейнера применяет
+  миграции (`node dist/database/migrate.js`) и запускает `node dist/main.js`.
+- `web` собирается Vite и раздаётся `nginx`; nginx проксирует `/api` на `http://api:3000`, поэтому
+  SPA и API работают на одном origin (cookie-сессия этапа 3 не требует CORS).
+- `docs` — приложение Fumadocs (Next.js) на порту 3002, базовый путь `/docs`.
+- `mock-external` — NestJS-сервис на порту 3003 с заглушкой веб-страницы.
+
+Полезные команды:
+
+```bash
+docker compose logs -f api        # логи API
+docker compose ps                 # статусы сервисов
+docker compose down               # остановить сервисы (данные в volume сохраняются)
+docker compose down -v            # остановить и удалить данные (сброс БД)
+docker compose up -d postgres     # поднять только PostgreSQL для локальной разработки
+```
+
+## Переменные окружения [#environment]
+
+Все переменные описаны в `.env.example`; значения по умолчанию подставляются и без `.env`-файла.
+Docker Compose использует `${VAR:-default}` и передаёт переменные контейнерам явно. Локальный
+запуск API (и скриптов `pnpm db:*`) при наличии файла `.env` подхватывает его автоматически
+(переменные окружения процесса имеют приоритет), после чего валидирует значение через Zod и падает
+при старте на некорректных данных.
+
+| Переменная | По умолчанию | Где используется |
+| --- | --- | --- |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | `booking` | контейнер `postgres` |
+| `POSTGRES_PORT` | `5432` | проброс порта Postgres на хост |
+| `API_PORT` | `3000` | проброс порта API на хост |
+| `WEB_PORT` | `3001` | проброс порта web на хост |
+| `DOCS_PORT` | `3002` | проброс порта docs на хост |
+| `MOCK_EXTERNAL_PORT` | `3003` | проброс порта mock-external на хост |
+| `DATABASE_URL` | `postgresql://booking:booking@localhost:5432/booking` | локальный запуск API вне Docker; внутри Compose подменяется на хост `postgres` |
+| `PORT` | `3000` | порт API при локальном запуске |
+| `NODE_ENV` | `development` | режим API |
+| `WEB_ORIGIN` | `http://localhost:3001` | разрешённый origin для CORS API |
+| `TEST_OTP_CODE` | `0000` | тестовый OTP-код (используется с этапа 3) |
+| `API_BASE_URL` | `http://localhost:3000` | адрес API для mock-external (в Compose — `http://api:3000`) |
+| `VITE_API_URL` | пусто | origin API для web, если он не совпадает с origin web |
+| `VITE_API_PROXY_TARGET` | `http://localhost:3000` | цель прокси `/api` в dev-сервере Vite |
+
+## API [#api]
+
+Каркас NestJS (`apps/api`):
+
+- глобальный префикс `/api`;
+- CORS для origin из `WEB_ORIGIN` с поддержкой credentials;
+- graceful shutdown (`enableShutdownHooks`);
+- подключение к PostgreSQL через `pg` Pool и Drizzle ORM (`DatabaseService`).
+
+Запуск вне Docker (при поднятом Postgres):
+
+```bash
+pnpm --filter @booking/api dev     # nest start --watch
+pnpm --filter @booking/api build   # сборка в apps/api/dist
+```
+
+### Проверка состояния [#health-check]
+
+`GET /api/health` возвращает `200 OK` и
+
+```json
+{ "status": "ok", "database": "up", "timestamp": "..." }
+```
+
+если запрос `SELECT 1` к PostgreSQL прошёл. При недоступной БД ответ — `503 Service Unavailable`
+с `{ "status": "error", "database": "down", "timestamp": "..." }`. Схема ответа лежит в
+`packages/contracts` (`healthResponseSchema`).
+
+## База данных и миграции [#database]
+
+- Схема Drizzle — `apps/api/src/database/schema/index.ts` (таблицы добавляются по этапам; полная
+  доменная модель — в этапе 2).
+- SQL-миграции — `apps/api/drizzle`. Baseline-миграция `0000_baseline.sql` включает расширение
+  `btree_gist` (понадобится для exclusion constraint броней в этапе 6).
+- Применение миграций: `pnpm db:migrate` (`tsx src/database/run-migrations.ts`) или
+  `node dist/database/migrate.js` в контейнере. Журнал миграций Drizzle хранит в схеме `drizzle`.
+- Генерация новой миграции: `pnpm db:generate` (нужен работающий `drizzle-kit`).
+- Seed: `pnpm db:seed`. На этапе 1 скрипт проверяет подключение к БД и ничего не вставляет; демо-бизнес,
+  залы, расписания, тарифы и промокоды появятся в этапах 2–8.
+
+Локальный запуск скриптов использует `DATABASE_URL` с хостом `localhost`.
+
+## Web-приложение [#web]
+
+`apps/web` — SPA на Vite 8, React 19, TanStack Router (file-based маршруты в `src/routes`),
+TanStack Query, Tailwind CSS 4 и UI SDK:
+
+- `/` — обзор этапа и ссылки на UI-кит и документацию;
+- `/ui-kit` — витрина базовых компонентов `components/ui` (кнопки, поля, диалог, поповер, select,
+  вкладки, toast, tooltip);
+- `/api` в dev-режиме проксируется на `VITE_API_PROXY_TARGET` (по умолчанию `http://localhost:3000`).
+
+```bash
+pnpm --filter @booking/web dev    # http://localhost:3001
+pnpm --filter @booking/web build  # typecheck + production-сборка в apps/web/dist
+```
+
+Стили и соглашения по компонентам — на странице [Правила разработки](/docs/contributing#tailwind-and-ui-sdk).
+
+## Документация [#docs]
+
+`apps/docs` — Fumadocs 17 на Next.js 16, базовый путь `/docs`:
+
+```bash
+pnpm --filter @booking/docs dev    # http://localhost:3002/docs
+pnpm --filter @booking/docs build
+```
+
+Контент — `apps/docs/content/docs` (MDX). Для стабильных якорей, на которые ссылается TSDoc,
+используется синтаксис `## Заголовок [#anchor-id]`.
+
+## Mock-external [#mock-external]
+
+`apps/mock-external` — NestJS-каркас внешней системы (порт 3003):
+
+- `GET /` — страница-заглушка с описанием сервиса и адресом API;
+- `GET /health` — `{ "status": "ok", "service": "mock-external", "timestamp": "..." }`.
+
+В этапе 9 сервис получит приём исходящих webhooks, журнал доставок и отправку входящих событий
+(смена статуса, отмена) в API платформы.
+
+## Скрипты монорепозитория
+
+| Команда | Действие |
+| --- | --- |
+| `pnpm install` | установка зависимостей workspace (pnpm 12.31) |
+| `pnpm build` | топологическая сборка всех пакетов (`@booking/contracts` → приложения) |
+| `pnpm lint` | `biome check .` (включая правило `style/noNestedTernary`) |
+| `pnpm lint:fix` | автоисправления Biome |
+| `pnpm format` | форматирование Biome |
+| `pnpm typecheck` | `tsc --noEmit` в каждом пакете |
+| `pnpm test` | unit-тесты Vitest во всех пакетах, где они есть |
+| `pnpm db:generate` / `pnpm db:migrate` / `pnpm db:seed` | работа с миграциями и seed в `apps/api` |
+
+## Диагностика
+
+- **Порт занят** (`EADDRINUSE` или ошибка привязки в Docker) — измените `API_PORT`, `WEB_PORT`,
+  `DOCS_PORT`, `MOCK_EXTERNAL_PORT` или `POSTGRES_PORT` в `.env`.
+- **API не стартует с ошибкой валидации окружения** — проверьте `DATABASE_URL`: локально это
+  `localhost`, внутри Compose — `postgres`.
+- **`/api/health` возвращает 503** — контейнер `postgres` ещё не готов или указан неверный
+  `DATABASE_URL`; смотрите `docker compose ps` и `docker compose logs postgres`.
+- **Белый экран web** — проверьте консоль браузера и `docker compose logs web`; статика nginx
+  отдаётся из `/usr/share/nginx/html`, SPA-роуты перенаправляются на `index.html`.
+- **Устаревшие данные после изменения миграций** — `docker compose down -v && docker compose up --build`.

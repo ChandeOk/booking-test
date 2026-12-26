@@ -1,0 +1,33 @@
+---
+title: Обзор архитектуры
+description: Границы модулей, слои API и взаимодействие приложений (наполняется в этапе 2)
+---
+
+Раздел находится в работе: полное описание архитектуры, доменной модели, мультитенантности и
+контрактов появится в **этапе 2** «Архитектура, доменная модель и контракты».
+
+## Что уже зафиксировано (этап 1)
+
+- **Модульный монолит на NestJS** (`apps/api`): глобальный префикс `/api`, модули подключаются в
+  `AppModule`; на этапе 1 это `DatabaseModule` (общий `DatabaseService` с `pg` Pool и Drizzle) и
+  `HealthModule` (`GET /api/health`).
+- **Слои модуля**: controller → service → domain (чистые функции) → repository (Drizzle). Чистые
+  доменные функции тестируются unit-тестами без БД.
+- **Контракты** — `packages/contracts`: Zod-схемы и inferred-типы, общие для API и web. Сборка —
+  `tsc` в CommonJS (`dist`), подключается через `workspace:*`.
+- **Web** (`apps/web`): SPA Vite + React 19 + TanStack Router + TanStack Query + Tailwind CSS +
+  UI SDK; в production раздаётся nginx, `/api` проксируется на API (same-origin).
+- **Документация** (`apps/docs`): Fumadocs 17 (Next.js 16), контент в `content/docs`.
+- **Mock внешней системы** (`apps/mock-external`): отдельный NestJS-сервис для интеграций этапа 9.
+- **Хранение** — PostgreSQL 17; миграции Drizzle лежат в `apps/api/drizzle` и применяются до
+  старта API.
+
+## План этапа 2
+
+1. Модули `auth`, `businesses`, `halls`, `pricing`, `bookings`, `promos`, `integrations`, `audit`.
+2. ER-модель всех сущностей и миграции.
+3. Мультитенантность: `business_id` в тенантных таблицах, tenant-scope в репозиториях, проверка
+   membership в guard.
+4. Единые механизмы API: `ZodValidationPipe`, фильтр ошибок `{ code, message, details?, requestId }`,
+   request-id, structured logging, OpenAPI.
+5. ADR-001 (модульный монолит и мультитенантность) и ADR-002 (работа со временем и таймзонами).

@@ -1,0 +1,28 @@
+{
+  "name": "test-booking",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SaaS prototype for online hall rental booking and management",
+  "license": "UNLICENSED",
+  "type": "module",
+  "packageManager": "pnpm@12.31.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "pnpm -r build",
+    "dev": "pnpm -r --parallel dev",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "format": "biome format --write .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r --if-present test",
+    "db:generate": "pnpm --filter @booking/api db:generate",
+    "db:migrate": "pnpm --filter @booking/api db:migrate",
+    "db:seed": "pnpm --filter @booking/api db:seed"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "typescript": "6.0.3"
+  }
+}

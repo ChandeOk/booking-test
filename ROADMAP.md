@@ -1,0 +1,591 @@
+# ROADMAP — онлайн-бронирование и управление арендой помещений
+
+Подробный план реализации прототипа по `DESC.md`: SaaS-платформа для сервисного бизнеса, первый модуль — управление арендой помещений (залов) с онлайн-бронированием.
+
+Документ является основным трекером работ: этапы и шаги отмечаются флажком `[x]` по мере выполнения. Чекбокс «Этап N завершён» отмечается только тогда, когда выполнены все шаги этапа и Definition of Done (см. ниже).
+
+---
+
+## Принятые решения по итогам обсуждения (26.12.2026)
+
+- **Объём:** обязательные требования `DESC.md` 3.1–3.5 + выбранная опция 3.6 «Промокоды и скидки» + разделы 5–6 (обоснование решений и формат результата). Остальные опции 3.6 — в backlog.
+- **Интеграции (3.5):** отдельное приложение-имитация внешней системы `apps/mock-external` в репозитории и в Docker Compose.
+- **Авторизация:** единый OTP-flow с тестовым кодом `0000` (запрос кода → проверка → сессия) для администратора и клиента.
+- **Тесты:** только unit-тесты доменной логики (Vitest): бронирование, пересечения, доступность, расчёт стоимости, скидки, OTP, идемпотентность. Интеграционные/E2E-тесты и CI — в backlog; гарантии БД и сквозные сценарии проверяются ручным smoke-чек-листом.
+- **Запуск:** локально через Docker Compose (Postgres, API, web, docs, mock-external) одной командой; публичный деплой не требуется.
+- **Язык:** UI, ROADMAP и Fumadocs — русский; код, имена, комментарии и TSDoc — английский.
+- **Фронтенд:** SPA на Vite + React (latest) + TanStack Router + TanStack Query; документация — отдельное приложение Fumadocs на Next.js (`/docs`).
+- **UI:** стилизация — Tailwind CSS (дизайн-токены, утилитарные классы); интерактивные компоненты (диалоги, поповеры, меню, вкладки, тосты и т.п.) строятся на headless-поведениях UI SDK (`vercel-labs/ui`: `@ui-sdk/core` + `@ui-sdk/react`) и собираются в `apps/web/src/components/ui`. В работу агента добавляется скилл `ui-sdk`.
+- **Дизайн-система:** стиль, палитра, типографика, UX-правила и пре-деливери чек-листы подбираются со скиллом `ui-ux-pro-max` (UI UX Pro Max, https://www.uupm.cc/); итог сохраняется в `design-system/hall-booking/MASTER.md` и переносится в Tailwind `@theme`.
+
+---
+
+## Стек и структура репозитория
+
+| Технология                                                 | Где и зачем                                                                                                                                            |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Fumadocs (Next.js)                                         | `apps/docs` — документация продукта, архитектуры, API и интеграций; источник страниц для `@link` в TSDoc                                               |
+| TanStack Router                                            | `apps/web` — file-based маршрутизация SPA, типизированные search params, `beforeLoad`-guards                                                           |
+| TanStack Query                                             | `apps/web` — серверное состояние, кэш, мутации, инвалидация, фоновое обновление календаря и доступности                                                |
+| React (latest)                                             | `apps/web` — пользовательский интерфейс                                                                                                                |
+| Tailwind CSS                                               | `apps/web` — стилизация и дизайн-токены (утилитарные классы, `@theme`)                                                                                 |
+| UI SDK (`vercel-labs/ui`: `@ui-sdk/core`, `@ui-sdk/react`) | `apps/web` — headless-поведения для доступных компонентов: клавиатурная навигация, фокус, выбор, popup/dismiss, ARIA; скилл `ui-sdk` для агента        |
+| UI UX Pro Max (скилл `ui-ux-pro-max`, `ui-ux-pro-max-cli`) | дизайн-интеллект для агента: стили, палитры, шрифтовые пары, UX-гайдлайны и гайдлайны React/Tailwind; поиск через `scripts/search.py` (нужен Python 3) |
+| NestJS                                                     | `apps/api` и `apps/mock-external` — модульный backend, DI, guards, фоновый воркер                                                                      |
+| TypeScript (strict)                                        | весь код монорепозитория                                                                                                                               |
+| Biome                                                      | единые линт и форматирование, включая запрет вложенных тернарных операторов                                                                            |
+| Drizzle ORM                                                | `apps/api` — схема БД, миграции, типизированные запросы                                                                                                |
+| Zod                                                        | `packages/contracts` — DTO, env-конфиг, webhook-события, единые типы для api и web                                                                     |
+| PostgreSQL 17                                              | основная БД: транзакции, `btree_gist` + exclusion constraint, `FOR UPDATE SKIP LOCKED`, JSONB                                                          |
+| pnpm + pnpm workspace                                      | монорепозиторий и скрипты (`pnpm@12.31.0`, Node 24)                                                                                                    |
+| Docker Compose                                             | локальный запуск `postgres` + `api` + `web` + `docs` + `mock-external`                                                                                 |
+| Vitest                                                     | unit-тесты доменной логики в `apps/api`                                                                                                                |
+
+Целевая структура:
+
+```text
+test-booking/
+├── AGENTS.md                 # правила разработки и workflow для агента и команды
+├── ROADMAP.md                # этот файл
+├── README.md                 # обзор, запуск, реализовано/не реализовано (этап 11)
+├── AI_USAGE.md, TIME_LOG.md  # раздел 6: ИИ-инструменты и фактическое время
+├── biome.json, tsconfig.base.json, pnpm-workspace.yaml, docker-compose.yml, .env.example
+├── .agents/skills/           # скиллы skills.sh: tanstack-router, tanstack-query, ui-sdk,
+│                             #   vercel-react-best-practices, vercel-composition-patterns
+├── .opencode/skills/         # скилл ui-ux-pro-max (ui-ux-pro-max-cli)
+├── design-system/hall-booking/  # MASTER.md — дизайн-система от ui-ux-pro-max (этап 1)
+├── apps/
+│   ├── api/                  # NestJS + Drizzle + Zod-validation + Vitest
+│   ├── web/                  # Vite SPA: React + TanStack Router + TanStack Query + Tailwind CSS + UI SDK
+│   ├── docs/                 # Fumadocs (Next.js), basePath /docs
+│   └── mock-external/        # имитация внешней системы (NestJS + веб-страница)
+└── packages/
+    └── contracts/            # Zod-схемы, типы, enum-ы, коды ошибок, webhook-контракты
+```
+
+Локальные адреса:
+
+| Сервис                                                                  | Адрес                                     |
+| ----------------------------------------------------------------------- | ----------------------------------------- |
+| web (админка, публичное бронирование, личный кабинет)                   | `http://localhost:3001`                   |
+| api (префикс `/api`, health `/api/health`, OpenAPI `/api/openapi.json`) | `http://localhost:3000`                   |
+| docs (Fumadocs)                                                         | `http://localhost:3002/docs`              |
+| mock-external                                                           | `http://localhost:3003`                   |
+| postgres                                                                | `localhost:5432` (только для dev-отладки) |
+
+Публичная ссылка бизнеса: `http://localhost:3001/book/<slug>`.
+
+---
+
+## Как ведётся ROADMAP
+
+- Каждый этап начинается строкой `- [ ] **Этап N завершён**` — она отмечается последней.
+- Шаги внутри этапа сгруппированы по блокам (Backend / Frontend / Тесты / Документация).
+- Если объём этапа меняется, шаг не удаляется молча: рядом добавляется пометка с датой и причиной.
+- Путь работы над этапом: свериться с `ROADMAP.md` → код → unit-тесты → страница(ы) Fumadocs + TSDoc с `@link` → ручная проверка сценария → отметить шаги.
+- Порядок и зависимости этапов:
+
+```mermaid
+flowchart LR
+  S1["1. Скиллы, правила и инициализация"] --> S2["2. Архитектура и доменная модель"]
+  S2 --> S3["3. Аутентификация OTP"]
+  S3 --> S4["4. Бизнес, залы, расписание"]
+  S4 --> S5["5. Тарифы и расчёт стоимости"]
+  S5 --> S6["6. Бронирование и календарь админа"]
+  S6 --> S7["7. Клиентская часть"]
+  S7 --> S8["8. Промокоды и скидки"]
+  S8 --> S9["9. Интеграции и mock-сервис"]
+  S9 --> S10["10. Надёжность, безопасность, UX"]
+  S10 --> S11["11. Документация, обоснование и сдача"]
+```
+
+### Definition of Done этапа
+
+1. Все шаги этапа отмечены `[x]`, строка «Этап N завершён» отмечена.
+2. `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test` проходят.
+3. Для новой/изменённой логики (бронирование, пересечения, доступность, стоимость, скидки, OTP, идемпотентность) написаны unit-тесты.
+4. Каждая новая/изменённая функция, метод и хук имеют TSDoc с `{@link}` на существующую страницу Fumadocs.
+5. Страница(ы) этапа добавлены в `apps/docs`, доступны из навигации Fumadocs и описывают реализованное поведение.
+6. `docker compose up --build` поднимает актуальную версию, ручной сценарий этапа проходит.
+7. UI на русском языке; вёрстка на Tailwind-токенах из `design-system/hall-booking/MASTER.md` (скилл `ui-ux-pro-max`), интерактивные элементы — из `components/ui` на поведениях UI SDK (без самописных диалогов/меню/вкладок в обход библиотеки); код и TSDoc на английском, имена переменных доменные.
+
+---
+
+## Матрица соответствия требованиям `DESC.md`
+
+| Требование                                                                              | Этап(ы)                                 |
+| --------------------------------------------------------------------------------------- | --------------------------------------- |
+| 3.1 Регистрация администратора по телефону, тестовый код `0000`                         | 3, 4                                    |
+| 3.1 Создание бизнеса                                                                    | 4                                       |
+| 3.1 Создание и редактирование нескольких залов                                          | 4                                       |
+| 3.1 Рабочие дни и время доступности каждого зала                                        | 4                                       |
+| 3.1 Простой и понятный процесс регистрации и настройки                                  | 4, 10                                   |
+| 3.2 Единый календарь бронирований всех залов                                            | 6                                       |
+| 3.2 Отображение свободного и занятого времени                                           | 6, 7                                    |
+| 3.2 Бронирование на различную продолжительность                                         | 5, 6                                    |
+| 3.2 Создание, перенос и отмена бронирования администратором                             | 6                                       |
+| 3.2 Предотвращение пересекающихся бронирований одного зала                              | 6 (unit-тесты + ограничение БД), 10     |
+| 3.2 Автоматическое освобождение времени после отмены                                    | 6 (unit-тесты), 7                       |
+| 3.3 Стоимость от зала, дня недели, времени суток, продолжительности                     | 5                                       |
+| 3.3 Автоматический расчёт при пересечении нескольких тарифных интервалов                | 5                                       |
+| 3.4 Уникальная публичная ссылка на систему бронирования бизнеса                         | 4, 7                                    |
+| 3.4 Просмотр доступных залов, свободного времени и стоимости                            | 7                                       |
+| 3.4 Самостоятельное бронирование клиентом                                               | 7                                       |
+| 3.4 Авторизация по номеру телефона                                                      | 3, 7                                    |
+| 3.4 Личный кабинет: просмотр и отмена своих броней в разных компаниях                   | 7                                       |
+| 3.5 Исходящие webhooks: создание, изменение, отмена бронирования                        | 9                                       |
+| 3.5 Входящие события: изменение статуса, отмена из внешней системы                      | 9                                       |
+| 3.5 Обработка ошибок, повторных событий, защита от дублирования                         | 9, 10                                   |
+| 3.5 Имитация внешней системы                                                            | 9                                       |
+| 3.6 Промокоды и скидки (выбранная опция; остальные опции — backlog)                     | 8                                       |
+| 4 Подключаемость новых модулей, масштабируемость, сопровождаемость                      | 2, 11, все этапы (документация + TSDoc) |
+| 4 Мультитенантность и изоляция данных компаний                                          | 2, 4, 7, 10                             |
+| 4 Надёжность интеграций, целостность данных, безопасность                               | 3, 5, 6, 8, 9, 10                       |
+| 5 Обоснование стека и архитектуры, ограничения, развитие, переход с Bukza, оценка       | 2, 11                                   |
+| 6 Исходный код, работающий прототип/инструкция запуска, описание архитектуры, ИИ, время | 1, 11                                   |
+
+---
+
+## Этап 1. Скиллы, правила и инициализация
+
+**Требования `DESC.md`:** 4 (сопровождение и развитие), 6 (исходный код и инструкция запуска), 7 (эффективное использование ИИ и времени); правила из постановки задачи.
+**Зависит от:** нет.
+**Результат этапа:** монорепозиторий pnpm workspace, поднимающийся `docker compose up --build` (Postgres, API, web, docs, mock-external), подключённые скиллы TanStack Router/Query, React (latest), UI SDK (`vercel-labs/ui`) и UI UX Pro Max (`ui-ux-pro-max`), выбранная дизайн-система (`design-system/hall-booking/MASTER.md` → Tailwind `@theme`), база UI-компонентов, зафиксированные правила и тулинг.
+
+- [x] **Этап 1 завершён** (26.12.2026)
+
+### Скиллы
+
+- [x] Скилл `tanstack-router`: установлен через `pnpm dlx skills@latest add tanstack-skills/tanstack-skills --skill tanstack-router --skill tanstack-query -a opencode -p --copy -y` в `.agents/skills/tanstack-router` (OpenCode обнаруживает `.agents/skills` и `.opencode/skills`); источник и commit зафиксированы в `skills-lock.json`. Дополнительно из того же источника установлен `tanstack-query` (`.agents/skills/tanstack-query`).
+- [x] Скилл `react-latest`: закрыт двумя скиллами Vercel из `vercel-labs/agent-skills` (commit в `skills-lock.json`): `.agents/skills/vercel-react-best-practices` (правила React/Next.js, хуки, производительность рендера) и `.agents/skills/vercel-composition-patterns` (композиция компонентов, React 19 API).
+- [x] Скилл `ui-sdk` (https://github.com/vercel-labs/ui): установлен командой `pnpm dlx skills@latest add vercel-labs/ui --skill ui-sdk -a opencode -p --copy -y` в `.agents/skills/ui-sdk`; источник и commit — в `skills-lock.json`. Документация компонентов установленной версии читается из `node_modules/@ui-sdk/react/docs/llms.txt`.
+- [x] Скилл `ui-ux-pro-max` (https://www.uupm.cc/, https://github.com/nextlevelbuilder/ui-ux-pro-max-skill): установлен через `pnpm dlx ui-ux-pro-max-cli init --ai opencode` в `.opencode/skills/ui-ux-pro-max` (CLI 2.15.0); Python 3.14.4 доступен, `scripts/search.py` и CSV-данные на месте. Дополнительные шаблоны установщика (`slides`, `banner-design`, `brand`, `design`, `design-system`, `ui-styling`) удалены как не относящиеся к прототипу.
+- [x] Все шесть скиллов (`tanstack-router`, `tanstack-query`, `vercel-react-best-practices`, `vercel-composition-patterns`, `ui-sdk`, `ui-ux-pro-max`) обнаруживаются агентом в сессии; в `AGENTS.md` зафиксирована обязанность ссылаться на них в web-этапах (UI-задачи и аудит UX — со ссылкой на `ui-sdk` и `ui-ux-pro-max`).
+
+### Правила (зафиксированы в `AGENTS.md` и на странице Fumadocs `contributing`)
+
+- [x] **Без вложенных тернарных операторов.** Вложенные `?:` запрещены; вместо них — `if/else`, `switch`, функции-мапперы. В `biome.json` включено правило `style/noNestedTernary` (`error`); Biome `style/useImportType` отключён, чтобы классы с DI из NestJS оставались value-импортами.
+- [x] **Документация Fumadocs.** Каждый этап ROADMAP отражается страницей/разделом в `apps/docs/content/docs` в том же этапе, что и код; без страницы этап не считается завершённым.
+- [x] **TSDoc с ссылкой на доку.** Каждая функция, метод и React-хук аннотируются TSDoc (`summary`, `@param`, `@returns`, `@throws`, `@remarks`) и содержат `{@link http://localhost:3002/docs/...}`. Базовый URL, шаблон и карта «модуль → страница документации» зафиксированы в `AGENTS.md` и `contributing`; якоря задаются явно (`## Заголовок [#anchor-id]`).
+- [x] **Тесты на логику бронирования и пересечений.** Unit-тесты (Vitest) обязательны для этапов, где появляется или меняется доменная логика: бронирование, пересечения, доступность, расчёт стоимости, скидки, OTP, идемпотентность. На этапе 1 настроен Vitest в `apps/api` и `apps/mock-external`, добавлены первые unit-тесты env-конфигов (5 + 3 теста).
+- [x] **Понятные имена переменных.** Только доменные имена (`bookingStartsAt`, `hallWorkingHours`, `pricingRule`, `promoCode`, `webhookDelivery`); запрещены абстрактные `data`, `item`, `obj`, `temp`, `val`, `arr`, `res`; булевы — с `is/has/can`, функции — с глаголом. Глоссарий терминов (booking, hall, business, client, slot, pricing rule, promo code) — в `contributing` и `AGENTS.md`.
+- [x] Дополнительные правила: strict TypeScript (без `any`, `noUncheckedIndexedAccess`), валидация внешних входов через Zod-схемы из `packages/contracts`, обязательный tenant-scope по `business_id`, код и TSDoc на английском, UI и документация на русском, Conventional Commits, один коммит на этап.
+- [x] Шаблон TSDoc и пример ссылки — в `AGENTS.md` и в `contributing`:
+
+```ts
+/**
+ * Calculates the base price of a booking interval split by pricing rule segments.
+ *
+ * @param bookingInterval - Half-open interval [startsAt, endsAt) in UTC.
+ * @param pricingRules - Pricing rules configured for the hall.
+ * @returns Base amount in minor units (kopecks) with per-segment breakdown.
+ * @throws {PricingRuleMissingError} When no rule covers part of the interval.
+ * @remarks See {@link http://localhost:3002/docs/features/pricing#algorithm | Pricing algorithm}.
+ */
+```
+
+### Инициализация монорепозитория
+
+- [x] `git init` (ветка `main`), `.gitignore` (`node_modules`, `dist`, `.next`, `.env`, `coverage`, кэши), `.dockerignore`, `.editorconfig`, `.env.example` (все переменные с описанием и dev-значениями).
+- [x] pnpm workspace: `pnpm-workspace.yaml` (`apps/*`, `packages/*`, `allowBuilds: esbuild`, `minimumReleaseAgeExclude` от pnpm), корневой `package.json` (`private: true`, `packageManager: pnpm@12.31.0`, `engines` Node 24, скрипты `dev`, `build`, `lint`, `lint:fix`, `format`, `typecheck`, `test`, `db:generate`, `db:migrate`, `db:seed`). Зависимости зафиксированы `pnpm-lock.yaml`.
+- [x] Общая конфигурация: `tsconfig.base.json` (strict, `noUncheckedIndexedAccess`), `biome.json` (formatter + linter, `style/noNestedTernary`, `useImportType: off`, Tailwind-директивы в CSS, parameter decorators для NestJS).
+- [x] `apps/api`: NestJS 12.7.6 (Express), глобальный префикс `/api`, `GET /api/health` (200/503, схема в `@booking/contracts`), подключение к PostgreSQL через `pg` Pool и Drizzle 0.45, `drizzle.config.ts`, baseline-миграция `drizzle/0000_baseline.sql` (`btree_gist`), скрипты `db:migrate`/`db:seed` (seed на этапе 1 — заглушка), Zod-валидация env с автоподхватом корневого `.env` при локальном запуске.
+- [x] `apps/web`: Vite 8.4.6 + React 19.3.1 + TanStack Router 1.172.1 (file-based routes в `src/routes`, `routeTree.gen.ts` генерируется плагином) + TanStack Query 5.108.10 (`createAppQueryClient`, devtools в dev), layout с шапкой/подвалом, главная страница `/`, витрина `/ui-kit`, прокси `/api` → API в dev и nginx-прокси в compose (same-origin для cookie-сессии).
+- [x] Дизайн-система по скиллу `ui-ux-pro-max`: запрос «saas booking management dashboard» с параметрами `--variance 3 --motion 2 --density 6` → стиль Minimalism & Swiss Style (светлая тема, primary `#2563EB`, accent `#EA580C`, Plus Jakarta Sans, стандартная плотность); результат сохранён в `design-system/hall-booking/MASTER.md`, выбранные токены перенесены в Tailwind `@theme`.
+- [x] Tailwind CSS в `apps/web`: Tailwind 4.3.5 (плагин `@tailwindcss/vite`, `@import "tailwindcss"` после `@import "@ui-sdk/core/layer.css"`), токены `@theme` (цвета, шрифт Plus Jakarta Sans через `@fontsource-variable/plus-jakarta-sans`, отступы `xs`–`3xl`, радиусы `control`/`card`, тени), базовые стили, `:focus-visible`, `cursor-pointer`, `prefers-reduced-motion`.
+- [x] UI SDK в `apps/web`: `@ui-sdk/core` + `@ui-sdk/react` 0.1.0-beta.26; библиотека `src/components/ui` на поведениях UI SDK и Tailwind — `Button` (+ `buttonClassName`), `Field`/`FieldLabel`/`FieldDescription`/`FieldError`/`Input`, `Dialog*` (+ backdrop), `Popover*`, `Select*`, `Combobox*`, `Tabs*`, `ToastRegion` + `toast`, `Tooltip*`; помощник `mergeClassName` для className-функций UI SDK; примеры — на `/ui-kit`, правила расширения — в `contributing`.
+- [x] `apps/docs`: Fumadocs 17.0.7 на Next.js 16.5.3, `basePath /docs`, порт 3002, поиск (`/api/search`), `llms.txt`/`llms-full.txt`/Markdown-экспорт; разделы `index`, `getting-started`, `contributing`, `architecture/overview`, `features`, `integrations`, `adr/004-tailwind-and-ui-sdk`.
+- [x] `apps/mock-external`: NestJS 12 (порт 3003), `GET /health`, заглушка веб-страницы `GET /` с адресом API, unit-тесты env, Dockerfile.
+- [x] `packages/contracts`: пакет `@booking/contracts` с Zod 4.6.7 (`healthResponseSchema`, `HealthResponse`), сборка `tsc` в `dist`, подключён к `apps/api` и `apps/web` через `workspace:*`.
+- [x] `docker-compose.yml`: `postgres` (postgres:17-alpine, healthcheck, volume `postgres_data`), `api` (multi-stage, миграции перед стартом, healthcheck), `web` (nginx:1.29-alpine + прокси `/api`), `docs` (Next.js), `mock-external`; порты 3000/3001/3002/3003/5432, env через `${VAR:-default}`, `depends_on` с healthcheck, общая сеть `booking`.
+- [x] Проверено `docker compose up --build`: все сервисы стартуют, `api` и `postgres` healthy; `/api/health` → 200, web `/` и `/ui-kit` → 200 (проверено headless Chrome), web `/api/health` через nginx → 200, docs `/docs/*` → 200, mock `/` и `/health` → 200, миграция `0000_baseline` применена (расширение `btree_gist` установлено).
+- [x] Проверены локальные скрипты: `pnpm lint`, `pnpm typecheck`, `pnpm test` (5 + 3 теста), `pnpm build` — зелёные; `pnpm db:migrate` и `pnpm db:seed` работают против PostgreSQL из compose.
+- [x] Заведены `AI_USAGE.md` (инструменты, делегирование, проверка) и `TIME_LOG.md` (фактическое время по этапам) — заполняются по ходу работы.
+
+### Документация этапа
+
+- [x] Fumadocs `getting-started`: запуск через Docker Compose, порты и URL, переменные окружения, API и health-check, база данных и миграции, web, docs, mock-external, скрипты, диагностика.
+- [x] Fumadocs `contributing`: скиллы и их источники, правила кода, глоссарий, дефолты бизнеса, TSDoc-конвенция с примером и картой модулей, соглашения Tailwind и UI SDK, frontend-соглашения, workflow этапа.
+- [x] ADR `adr/004-tailwind-and-ui-sdk`: выбор Tailwind CSS, UI SDK `vercel-labs/ui` и UI UX Pro Max; границы применения (beta-статус UI SDK, обёртки в `components/ui`, токены только через `design-system/hall-booking/MASTER.md` → `@theme`).
+- [x] TSDoc с `{@link http://localhost:3002/docs/...}` у экспортируемых функций конфига, health-контроллера, БД-сервиса, mock-сервиса, UI-компонентов и клиентских хелперов; якоря проверены в собранной документации.
+
+---
+
+## Этап 2. Архитектура, доменная модель и контракты
+
+**Требования `DESC.md`:** 4 (модульность, мультитенантность, изоляция, масштабируемость, сопровождаемость), 5 (архитектурные решения — основа для раздела).
+**Зависит от:** этапа 1.
+**Результат этапа:** зафиксированные архитектура и доменная модель в Fumadocs, пакет контрактов, baseline-схема БД с миграциями и seed, единые механизмы API.
+
+- [ ] **Этап 2 завершён**
+
+### Архитектура и документация (Fumadocs)
+
+- [ ] `architecture/overview`: модульный монолит NestJS (модули `auth`, `businesses`, `halls`, `pricing`, `bookings`, `promos`, `integrations`, `audit`), слои controller → service → domain (чистые функции) → repository (Drizzle), правила границ модулей; почему монолит сейчас и как выделять модули/воркеры в будущем (CRM, финансы, аналитика); UI-слой `apps/web` (Tailwind CSS + `components/ui` на UI SDK, TanStack Router/Query) и контракт взаимодействия с API через `packages/contracts`.
+- [ ] `architecture/domain-model`: ER-диаграмма (Mermaid) и описание сущностей `users`, `otp_challenges`, `businesses`, `business_members`, `halls`, `hall_schedules`, `pricing_rules`, `bookings`, `booking_events`, `promo_codes`, `promo_redemptions`, `webhook_endpoints`, `webhook_deliveries`, `api_keys`, `idempotency_keys`; связи, инварианты, глоссарий.
+- [ ] `architecture/multi-tenancy`: общая БД и схема, `business_id` во всех тенантных таблицах, глобальные `users`; tenant-scope в репозиториях и проверка membership в guard; путь развития (RLS/отдельные схемы) — ADR-001.
+- [ ] `api-reference` (черновик): перечень эндпоинтов по модулям, единый формат ошибок, фильтры/пагинация, версионирование `/api/integrations/v1/...`, план генерации из OpenAPI.
+- [ ] ADR `adr/001-modular-monolith-and-tenancy`.
+- [ ] ADR `adr/002-time-handling`: хранение `timestamptz` в UTC, расписания и тарифы в IANA-таймзоне бизнеса, единый модуль работы со временем и выбор библиотеки для таймзон.
+
+### Backend и БД
+
+- [ ] `packages/contracts`: Zod-схемы сущностей и DTO (auth, business, hall, schedule, pricing rule, booking, promo code, integration), enum-ы статусов/типов/событий, коды ошибок `ErrorCode`, схемы webhook-событий и входящих запросов.
+- [ ] Drizzle: baseline-миграция для `users`, `businesses`, `business_members`, `halls`, `hall_schedules` + `CREATE EXTENSION btree_gist`; скрипты `db:generate`, `db:migrate`, `db:seed`; seed демо-данных (бизнес «Demo Studio», 2–3 зала, расписание, базовые тарифы, промокод `DEMO10`).
+- [ ] Единые механизмы API: ZodValidationPipe на основе contracts, глобальный exception filter (`{ code, message, details?, requestId }`), маппинг доменных ошибок в HTTP-статусы, request-id, structured logging, конфиг из env через Zod (fail-fast), Swagger/OpenAPI на `/api/openapi.json` (отключается в production).
+- [ ] Базовые tenant-scoped репозитории и заготовки guard'ов: выборка только по `businessId`, принадлежащим текущему пользователю.
+- [ ] Vitest-конфигурация в `apps/api` (node-окружение), пример unit-теста для конфига/кодов ошибок.
+
+### Документация этапа
+
+- [ ] Страницы этапа опубликованы и доступны из навигации Fumadocs.
+- [ ] TSDoc с `{@link}` у экспортируемых функций конфига, ошибок и контрактов.
+
+---
+
+## Этап 3. Аутентификация по телефону (OTP `0000`) и сессии
+
+**Требования `DESC.md`:** 3.1 (регистрация администратора по телефону, тестовый код `0000`), 3.4 (авторизация клиента по телефону), 4 (безопасность).
+**Зависит от:** этапов 1–2.
+**Результат этапа:** единый вход по телефону (запрос кода → проверка кода `0000` → сессия) для администратора и клиента; защищённые маршруты; UI входа.
+
+- [ ] **Этап 3 завершён**
+
+### Backend
+
+- [ ] Миграция таблиц `users` (`phone` unique, `name` nullable) и `otp_challenges` (`phone`, `code_hash`, `expires_at`, `attempts`, `consumed_at`, `created_at`).
+- [ ] `POST /api/auth/otp/request`: нормализация телефона, создание/замена challenge с кодом `0000` (из `TEST_OTP_CODE`, по умолчанию `0000`), TTL 5 минут, cooldown повторной отправки 60 секунд, лимит попыток 5; ответ `{ expiresAt, resendAfterSeconds }`.
+- [ ] `POST /api/auth/otp/verify`: проверка кода (constant-time), срока, попыток, одноразовости; upsert пользователя; сессия — JWT в httpOnly cookie `session` (SameSite=Lax, Secure в production, срок 30 дней); ответ `{ user, memberships }`.
+- [ ] `POST /api/auth/logout`, `GET /api/auth/me` (текущий пользователь и его членства в бизнесах).
+- [ ] Guards: `AuthGuard` (сессия) и `BusinessMemberGuard` (membership для маршрутов `/api/businesses/:businessId/...`, без утечки чужих данных), декоратор `@CurrentUser()`.
+- [ ] Доменные ошибки `OTP_INVALID_CODE`, `OTP_EXPIRED`, `OTP_TOO_MANY_ATTEMPTS`, `OTP_RESEND_COOLDOWN`, `UNAUTHORIZED`, `FORBIDDEN` в контрактах.
+- [ ] Доменные pure-функции OTP (нормализация телефона, проверка кода/срока/попыток, cooldown).
+
+### Frontend
+
+- [ ] Страница `/login`: шаг 1 — телефон (маска +7), шаг 2 — код из 4 цифр с подсказкой «тестовый код 0000», ошибки, таймер повторной отправки; после входа: есть членства → `/admin`, нет — `/onboarding` либо `redirect` из query (для клиентских сценариев).
+- [ ] Формы входа собраны на компонентах `components/ui` (UI SDK + Tailwind): поля с маской и ошибками, управление фокусом при переходе между шагами, отправка с клавиатуры.
+- [ ] Хук `useSession` на TanStack Query (`GET /api/auth/me`), `beforeLoad`-guards TanStack Router для `/admin/**` и `/account/**` с редиректом на `/login?redirect=...`, выход из аккаунта в шапке.
+- [ ] Базовые layout'ы админки и клиента (шапка с пользователем, навигация-заглушка), состояния загрузки/ошибок.
+
+### Тесты
+
+- [ ] Unit-тесты OTP-логики (Vitest): истечение срока, лимит попыток, одноразовость, cooldown, нормализация телефона, неверный код.
+
+### Документация и TSDoc
+
+- [ ] Fumadocs `features/auth`: поток OTP, тестовый код `0000`, cookie-сессии, роли, guards, лимиты, коды ошибок, диаграмма последовательности.
+- [ ] TSDoc с `{@link http://localhost:3002/docs/features/auth}` у функций/сервисов OTP, guard'ов и хука `useSession`.
+
+---
+
+## Этап 4. Бизнес, залы, расписание и онбординг (3.1)
+
+**Требования `DESC.md`:** 3.1 (создание бизнеса; несколько залов; рабочие дни и время; простота настройки), 3.4 (уникальная публичная ссылка), 4 (изоляция данных).
+**Зависит от:** этапа 3.
+**Результат этапа:** администратор проходит путь «вход → создание бизнеса → зал → расписание → базовый тариф → готово», управляет залами и расписанием; у бизнеса есть уникальный slug публичной ссылки.
+
+- [ ] **Этап 4 завершён**
+
+### Backend
+
+- [ ] Миграции: `businesses` (`name`, `slug` unique, `timezone` IANA, `owner_user_id`), `business_members` (`business_id`, `user_id`, `role`), `halls` (`business_id`, `name`, `description`, `capacity` nullable, `sort_order`, `is_active`), `hall_schedules` (`hall_id`, `day_of_week` 1–7, `is_working`, `opens_at_minute`, `closes_at_minute`).
+- [ ] `POST /api/businesses` (бизнес + membership `owner` в одной транзакции), `GET /api/businesses/mine`, `GET /api/businesses/:businessId`, `PATCH /api/businesses/:businessId` (название, таймзона, slug).
+- [ ] Slug: генерация/валидация (lowercase latin, цифры, дефис, 3–40 символов, reserved-слова, уникальность), проверка доступности, публичный URL `http://localhost:3001/book/<slug>`, предупреждение при смене slug.
+- [ ] Halls CRUD: `GET/POST /api/businesses/:businessId/halls`, `GET/PATCH/DELETE /api/businesses/:businessId/halls/:hallId` (удаление = деактивация `is_active`); при создании зала создаются расписание по умолчанию и базовое тарифное правило (ставка из запроса или значение по умолчанию).
+- [ ] Расписание: `GET/PUT /api/businesses/:businessId/halls/:hallId/schedule` — 7 дней (`is_working`, `opensAt`, `closesAt` в таймзоне бизнеса); валидация `opensAt < closesAt` для рабочих дней.
+- [ ] Доменные pure-функции расписания: рабочие интервалы на дату в таймзоне бизнеса, проверка вхождения интервала в рабочее время.
+- [ ] Tenant isolation: бизнес, залы и расписания доступны только участникам бизнеса; чужие идентификаторы → 404/403.
+
+### Frontend
+
+- [ ] `/onboarding`: визард «Название и slug → первый зал → рабочие дни и часы → базовый тариф → готово» с индикатором прогресса, дефолтами (10:00–22:00, разумные дни/ставка), кнопками «Назад/Далее», проверкой slug и переходом в календарь.
+- [ ] `/admin/$businessId/halls`: список залов, создание/редактирование в диалоге, деактивация/активация, переходы к расписанию и тарифам.
+- [ ] Редактор расписания зала: 7 дней, переключатель рабочего дня, время открытия/закрытия, копирование на все дни, валидация.
+- [ ] `/admin/$businessId/settings`: название, таймзона, slug, публичная ссылка с кнопкой «Скопировать».
+- [ ] Переключатель бизнесов в шапке (если у пользователя несколько членств) и заглушки будущих разделов админки.
+- [ ] TanStack Query: query-ключи, мутации и инвалидации для business/halls/schedule, единая обработка ошибок.
+
+### Тесты
+
+- [ ] Unit-тесты расписания (Vitest): закрытый день, границы рабочего интервала, выход за интервал, разные дни недели, невалидный интервал.
+- [ ] Unit-тесты slug (валидация, нормализация, reserved-слова).
+
+### Документация и TSDoc
+
+- [ ] Fumadocs `features/onboarding`, `features/businesses-and-halls`, `features/schedule` (модель расписания, ограничение «один интервал на день», таймзона).
+- [ ] TSDoc с `{@link http://localhost:3002/docs/features/...}` у функций расписания/slug, сервисов и хуков этапа.
+
+---
+
+## Этап 5. Тарифная сетка и расчёт стоимости (3.3)
+
+**Требования `DESC.md`:** 3.3 (стоимость от зала, дня недели, времени суток, продолжительности; автоматический расчёт при пересечении тарифных интервалов), 3.2 (бронирование разной продолжительности).
+**Зависит от:** этапа 4.
+**Результат этапа:** настраиваемые правила цен для каждого зала, детерминированный алгоритм расчёта с разбивкой по сегментам, API котировки, редактор тарифов и калькулятор в админке, unit-тесты алгоритма.
+
+- [ ] **Этап 5 завершён**
+
+### Backend
+
+- [ ] Миграция `pricing_rules`: `id`, `business_id`, `hall_id`, `day_of_week` (1–7, nullable = любой день), `starts_at_minute`, `ends_at_minute` (0–1440, время суток в таймзоне бизнеса), `duration_from_minutes` (порог тарифного уровня, ≥ 0), `price_per_hour` (целое, копейки), timestamps; индексы по `hall_id`.
+- [ ] CRUD: `GET/POST /api/businesses/:businessId/halls/:hallId/pricing-rules`, `PATCH/DELETE /api/businesses/:businessId/halls/:hallId/pricing-rules/:ruleId`; у каждого зала есть fallback-правило «базовый тариф» (все дни, 00:00–24:00, от 0 минут).
+- [ ] Валидация правил: `starts_at_minute < ends_at_minute`, `price_per_hour ≥ 0`, `duration_from_minutes ≥ 0`; запрет неоднозначных пересечений правил с одинаковой специфичностью (день + порог длительности + время); предупреждение о непокрытых интервалах/днях.
+- [ ] Доменный модуль расчёта (чистые функции):
+  - разбиение брони `[startsAt, endsAt)` по границам дней и границам тарифных интервалов в таймзоне бизнеса;
+  - выбор правила для сегмента: зал совпадает, день недели (специфичный день важнее «любого»), сегмент покрыт окном `[starts_at_minute, ends_at_minute)`, `duration_from_minutes ≤ общая длительность брони`; среди подходящих выбирается правило с максимальным `duration_from_minutes`; если правила нет — ошибка `PRICING_RULE_MISSING`;
+  - расчёт: накопление в точных единицах «копейка × минута», итог округляется half-up до копейки (`baseAmount`); результат одинаков для quote и для создания брони.
+- [ ] `POST /api/businesses/:businessId/pricing/quote` и публичный `POST /api/public/businesses/:slug/pricing/quote`: запрос `{ hallId, startsAt, endsAt }`, ответ `{ baseAmount, totalMinutes, segments: [{ from, to, dayOfWeek, pricingRuleId, pricePerHour, minutes, amount }] }`; ошибки `HALL_NOT_FOUND`, `INVALID_TIME_RANGE`, `PRICING_RULE_MISSING`.
+
+### Frontend
+
+- [ ] `/admin/$businessId/halls/$hallId/pricing`: сетка/таблица правил по дням и интервалам, добавление/редактирование/удаление, подсказки по специфичности, подсветка конфликтов и непокрытых зон.
+- [ ] Калькулятор-превью: зал, дата/время начала и окончания (или длительность) → итог и разбивка по сегментам из quote API.
+- [ ] TanStack Query: ключи, мутации и инвалидация для правил и quote.
+
+### Тесты
+
+- [ ] Unit-тесты алгоритма (Vitest): несколько тарифных интервалов в одной брони; переход через полночь и смена дня недели; будни/выходные; разные пороги длительности; границы минут; неполный час и округление half-up; fallback-правило; касание границ сегментов; отсутствие правила → `PRICING_RULE_MISSING`; невалидный диапазон → `INVALID_TIME_RANGE`.
+
+### Документация и TSDoc
+
+- [ ] Fumadocs `features/pricing`: модель `pricing_rules`, порядок выбора правила (специфичность), алгоритм разбиения, политика округления, примеры расчёта (включая пересечение интервалов и смену дня), ограничения, коды ошибок.
+- [ ] TSDoc с `{@link http://localhost:3002/docs/features/pricing#algorithm}` у функций расчёта, валидации правил и сервиса котировки.
+
+---
+
+## Этап 6. Бронирование и календарь администратора (3.2)
+
+**Требования `DESC.md`:** 3.2 (единый календарь всех залов; свободное и занятое время; разная продолжительность; создание, перенос, отмена админом; предотвращение пересечений одного зала; освобождение времени после отмены), 4 (целостность данных).
+**Зависит от:** этапов 4–5.
+**Результат этапа:** доменная логика бронирования с unit-тестами, API и UI единого календаря, в котором администратор видит все залы, создаёт, переносит и отменяет брони без пересечений.
+
+- [ ] **Этап 6 завершён**
+
+### Backend
+
+- [ ] Миграция `bookings`: `id`, `business_id`, `hall_id`, `client_user_id` nullable, `client_name`, `client_phone`, `created_by_user_id`, `starts_at`, `ends_at` (`timestamptz`), `status` (`confirmed` | `completed` | `cancelled` | `no_show`), `source` (`admin` | `public` | `external`), `base_amount`, `discount_amount`, `total_amount`, `promo_code_id` nullable, `version`, `cancelled_at`, `created_at`, `updated_at`; индексы `(hall_id, starts_at)`, `(business_id, starts_at)`, `(client_user_id, starts_at)`.
+- [ ] Ограничение целостности в БД: `EXCLUDE USING gist (hall_id WITH =, tstzrange(starts_at, ends_at, '[)') WITH &&) WHERE (status = 'confirmed')`; нарушение маппится в `409 BOOKING_SLOT_TAKEN`.
+- [ ] Миграция `booking_events` (`booking_id`, `business_id`, `type`: created/updated/cancelled/status_changed, `actor_type`: admin/client/system/external, `actor_user_id`, `payload`, `created_at`); запись событий в тех же транзакциях, что и изменение брони.
+- [ ] Доменный модуль (чистые функции + сервис):
+  - интервал `[startsAt, endsAt)`: `startsAt < endsAt`, длительность от 30 минут до 24 часов;
+  - проверка вхождения в рабочее время зала (расписание + таймзона бизнеса);
+  - пересечения только с `confirmed`-бронями того же зала; касание границ (`end == start`) пересечением не является; другой зал — не пересечение; `cancelled`/`completed`/`no_show` слот не блокируют;
+  - статусная модель: `cancelled`, `completed`, `no_show` терминальны; перенос и отмена — только для `confirmed`; отмена клиентом — только до начала;
+  - `availableSlots`: свободные интервалы = рабочее окно минус занятые `confirmed`-брони (переиспользуется календарём и публичной страницей).
+- [ ] Админский API: `GET /api/businesses/:businessId/bookings?from=&to=&hallId=`, `POST /api/businesses/:businessId/bookings` (зал, интервал, имя/телефон клиента, цена из расчётного модуля), `PATCH /api/businesses/:businessId/bookings/:bookingId` (перенос: новые `startsAt/endsAt`, пересчёт стоимости, проверка пересечений без учёта самой брони), `POST /api/businesses/:businessId/bookings/:bookingId/cancel` (статус `cancelled`, `cancelled_at`, слот освобождается); всё в транзакциях, с `booking_events` и понятными кодами 409/422.
+- [ ] `GET /api/businesses/:businessId/availability?from=&to=&hallId=` — занятые и свободные интервалы по залам на основе расписания и `confirmed`-броней.
+
+### Frontend
+
+- [ ] `/admin/$businessId/calendar`: единый календарь всех активных залов — переключатель день/неделя, навигация по датам, временная ось с шагом 30 минут, колонки/строки залов, блоки броней, видимое свободное время, индикатор текущего времени, таймзона бизнеса.
+- [ ] Создание брони кликом по свободному слоту: диалог с предзаполненными залом и временем, выбор окончания/длительности, имя и телефон клиента, расчёт стоимости (quote), обработка 409 с обновлением сетки.
+- [ ] Карточка брони: клиент, зал, интервал, длительность, стоимость, статус, источник; действия «Перенести» (диалог с новыми датой/временем/длительностью и пересчитанной ценой) и «Отменить» (подтверждение; после отмены слот снова свободен).
+- [ ] Диалоги создания/переноса/отмены и поповер карточки брони построены на `components/ui` (Dialog/Popover из UI SDK): захват и возврат фокуса, закрытие по Esc и клику вне, управление с клавиатуры; стилизация — Tailwind-токены.
+- [ ] TanStack Query: запросы календаря по диапазону, мутации, инвалидация календаря и доступности, фоновое обновление, единая обработка 409.
+- [ ] Адаптивность (десктоп — приоритет; мобильный — дневной режим/список), состояния загрузки/пусто/ошибка.
+
+### Тесты
+
+- [ ] Unit-тесты пересечений (Vitest): полное, частичное и вложенное пересечение; касание границ; разные залы; отменённые/завершённые брони не блокируют.
+- [ ] Unit-тесты переноса: конфликт с чужой бронью — ошибка; пересечение со своим прежним слотом — допустимо; отмена освобождает слот.
+- [ ] Unit-тесты ограничений: выход за рабочие часы, закрытый день, нулевая/отрицательная длительность, конец раньше начала, слишком короткая/длинная бронь.
+- [ ] Unit-тесты `availableSlots`: несколько броней, брони вплотную, пустой день, закрытый день.
+- [ ] Unit-тесты статусной модели: допустимые и недопустимые переходы.
+
+### Документация и TSDoc
+
+- [ ] Fumadocs `features/booking-rules` (интервал `[start, end)`, пересечения, статусы и переходы, перенос/отмена, таймзона, ограничения длительности, exclusion constraint) и `features/admin-calendar` (сценарии и описание UI).
+- [ ] TSDoc с `{@link http://localhost:3002/docs/features/booking-rules}` у доменных функций и методов сервиса бронирования.
+
+---
+
+## Этап 7. Клиентская часть: публичная страница и личный кабинет (3.4)
+
+**Требования `DESC.md`:** 3.4 (уникальная публичная ссылка; просмотр залов, свободного времени и стоимости; самостоятельное бронирование; авторизация по телефону; личный кабинет с просмотром и отменой своих броней в разных компаниях), 3.2 (пересечения и отмена для клиентских броней).
+**Зависит от:** этапов 3–6.
+**Результат этапа:** клиент по ссылке `/book/<slug>` видит залы, свободное время и цену, бронирует после входа по телефону; в `/account/bookings` видит и отменяет свои брони во всех компаниях.
+
+- [ ] **Этап 7 завершён**
+
+### Backend
+
+- [ ] Публичные эндпоинты (без авторизации, только активные данные): `GET /api/public/businesses/:slug` (бизнес, залы, расписание), `GET /api/public/businesses/:slug/availability?hallId=&from=&to=` (свободные интервалы); quote уже реализован в этапе 5; персональные данные других клиентов не возвращаются.
+- [ ] `POST /api/public/businesses/:slug/bookings` (только аутентифицированный клиент): зал, интервал, имя; цена считается на сервере; проверка рабочего времени, пересечений и ограничений тарифа; транзакция + exclusion constraint; `source: 'public'`, `booking_events`, `409 BOOKING_SLOT_TAKEN` при гонке.
+- [ ] Клиентский API: `GET /api/me/bookings` (все брони пользователя по всем бизнесам с названием бизнеса и зала, сортировка по началу, фильтр upcoming/past/cancelled), `GET /api/me/bookings/:bookingId`, `POST /api/me/bookings/:bookingId/cancel` (только своя бронь, только `confirmed` и до начала; слот освобождается).
+- [ ] Доменные правила клиентской отмены и доступа вынесены в pure-функции (для unit-тестов).
+
+### Frontend
+
+- [ ] `/book/$slug`: шапка бизнеса, выбор зала (название, описание, вместимость), выбор даты, свободные интервалы/слоты зала, выбор начала и длительности в пределах свободного интервала, автоматическая цена с разбивкой (quote), таймзона бизнеса, пустые состояния «нет свободного времени», 404 для неизвестного slug.
+- [ ] Оформление брони: имя и телефон → если не авторизован, инлайн OTP-flow (код `0000`) без ухода в онбординг → подтверждение с итоговой ценой → экран успеха с деталями и ссылкой в личный кабинет; при 409 — понятное сообщение и обновление доступности.
+- [ ] `/account/bookings`: guard авторизации (редирект на `/login?redirect=/account/bookings`), список своих броней по всем бизнесам (бизнес, зал, дата/время в таймзоне бизнеса, длительность, стоимость, статус), фильтры «Предстоящие / Прошедшие / Отменённые», кнопка «Отменить» с подтверждением и обновлением списка.
+- [ ] Ссылка на публичную страницу из настроек бизнеса ведёт на `/book/$slug`; клиентская и админская части видят одни и те же брони и статусы.
+- [ ] Клиентские страницы собраны на `components/ui` (UI SDK + Tailwind): выбор зала/даты и слотов, инлайн-форма OTP, диалог подтверждения отмены, тосты результата.
+- [ ] Мобильный приоритет для клиентских страниц (Tailwind breakpoints), состояния загрузки/ошибок, русские тексты.
+
+### Тесты
+
+- [ ] Unit-тесты правил клиентской отмены: только своя бронь, только `confirmed`, только до начала.
+- [ ] Unit-тесты переиспользуемых функций доступности/квоты для публичного сценария (границы, занятые интервалы).
+
+### Документация и TSDoc
+
+- [ ] Fumadocs `features/public-booking` (поток клиента, публичные эндпоинты, ограничения) и `features/client-account` (личный кабинет, отмена, выборка по всем бизнесам).
+- [ ] TSDoc с `{@link http://localhost:3002/docs/features/public-booking}` и `.../client-account` у сервисов, функций и хуков этапа.
+
+---
+
+## Этап 8. Промокоды и скидки (3.6 — выбранная опция)
+
+**Требования `DESC.md`:** 3.6 (промокоды и скидки — выбрано), 3.2/3.4 (учёт цены при создании, переносе и отмене), 4 (целостность данных).
+**Зависит от:** этапов 5–7.
+**Результат этапа:** администратор управляет промокодами; промокод применяется при бронировании в админке и на публичной странице, скидка отображается в цене и корректно пересчитывается при переносе и отмене.
+
+- [ ] **Этап 8 завершён**
+
+### Backend
+
+- [ ] Миграции: `promo_codes` (`id`, `business_id`, `code` unique per business в нормализованном виде, `discount_type`: `percent` | `fixed`, `discount_value`, `valid_from`/`valid_to` nullable, `max_uses` nullable, `used_count` default 0, `min_booking_amount` nullable, `is_active`, timestamps) и `promo_redemptions` (`id`, `promo_code_id`, `booking_id` unique, `client_user_id` nullable, `discount_amount`, `created_at`, `released_at` nullable).
+- [ ] CRUD: `GET/POST /api/businesses/:businessId/promo-codes`, `PATCH/DELETE /api/businesses/:businessId/promo-codes/:promoCodeId`; валидация (`percent` 1–100, `fixed ≥ 0`, даты, лимиты), нормализация кода (trim + upper-case).
+- [ ] Доменные функции: проверка применимости (активен, срок, `used_count < max_uses`, `baseAmount ≥ min_booking_amount`); расчёт скидки (`percent`: half-up(`base × percent / 100`); `fixed`: `min(value, base)`); итог `total = base − discount ≥ 0`; один промокод на бронь.
+- [ ] Применение в админском и публичном создании брони и в quote (`promoCode?`): атомарное списание лимита (`UPDATE ... SET used_count = used_count + 1 WHERE ... RETURNING`), запись `promo_redemption` и брони в одной транзакции; ошибки `PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`, `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT`.
+- [ ] Политика переноса брони: базовая стоимость пересчитывается от нового интервала; скидка пересчитывается с тем же промокодом (`percent` — от новой базы, `fixed` — `min(value, base)`), срок и лимит повторно не проверяются (промокод уже закреплён за бронью); итог обновляется.
+- [ ] Политика отмены: `promo_redemption.released_at` заполняется, `used_count` уменьшается атомарно (не ниже 0); код снова доступен в пределах лимита.
+
+### Frontend
+
+- [ ] `/admin/$businessId/promo-codes`: список (код, тип, значение, срок, использование `used/max`, активность), создание/редактирование/деактивация, копирование кода, понятные ошибки валидации.
+- [ ] Поле промокода в диалогах создания/переноса брони админом и на публичной странице: пересчёт quote с показом «Скидка −X ₽» и «Итого Y ₽», понятные ошибки, сброс скидки при удалении кода.
+- [ ] Отображение скидки в карточке брони календаря, списке броней и в `/account/bookings`.
+
+### Тесты
+
+- [ ] Unit-тесты расчёта скидок (Vitest): percent и fixed, округление half-up, скидка больше базы (итог 0), `min_booking_amount`, лимит использований, повторное использование, отмена освобождает лимит, перенос пересчитывает скидку, неактивный/просроченный код.
+
+### Документация и TSDoc
+
+- [ ] Fumadocs `features/promo-codes`: модель, типы скидок, правила применимости, политика переноса и отмены, лимиты, ошибки, примеры.
+- [ ] TSDoc с `{@link http://localhost:3002/docs/features/promo-codes}` у функций расчёта/применения скидок и сервиса промокодов.
+
+---
+
+## Этап 9. Интеграции: исходящие webhooks, входящие события, mock-сервис (3.5)
+
+**Требования `DESC.md`:** 3.5 (двустороннее взаимодействие через API и webhooks; исходящие: создание/изменение/отмена; входящие: изменение статуса/отмена; ошибки, повторные события, защита от дублирования; имитация внешней системы), 4 (надёжность интеграций).
+**Зависит от:** этапов 6–8.
+**Результат этапа:** транзакционный outbox и воркер доставки webhooks с подписью и ретраями; входящий API с API-ключами и идемпотентностью; приложение `apps/mock-external` для демонстрации полного двустороннего обмена.
+
+- [ ] **Этап 9 завершён**
+
+### Backend: модель и исходящие события
+
+- [ ] Миграции: `webhook_endpoints` (`id`, `business_id`, `url`, `secret`, `events`, `is_active`, timestamps); `webhook_deliveries` (`id`, `endpoint_id`, `business_id`, `event_id` unique, `event_type`, `payload` jsonb, `status`: `pending` | `delivered` | `failed`, `attempts`, `next_attempt_at`, `last_response_status`, `last_error`, `delivered_at`, timestamps; индексы по `status`/`next_attempt_at`); `api_keys` (`id`, `business_id`, `name`, `key_prefix`, `key_hash` unique, `last_used_at`, `revoked_at`); `idempotency_keys` (`id`, `business_id`, `key`, `request_hash`, `response_status`, `response_body`, `created_at`, unique `(business_id, key)`).
+- [ ] События `booking.created`, `booking.updated`, `booking.cancelled`; конверт `{ id, type, occurredAt, businessId, data: { booking } }`; Zod-схемы в `packages/contracts`; запись в outbox в той же транзакции, что и изменение брони (создание — `created`, перенос — `updated`, отмена из любого источника — `cancelled`); события публикуются и при изменениях из внешней системы.
+- [ ] Воркер доставки (в `apps/api`, интервальный): выборка `FOR UPDATE SKIP LOCKED`, HTTP POST с таймаутом; заголовки `X-Webhook-Id`, `X-Webhook-Timestamp`, `X-Webhook-Signature: sha256=<hex HMAC_SHA256(secret, timestamp + "." + rawBody)>`; успех — 2xx; ретраи с экспоненциальной задержкой (5 с → 30 с → 2 мин → 10 мин → 30 мин), максимум 6 попыток, затем `failed` (dead letter) с ручной переотправкой; логирование таймаутов, сетевых и HTTP-ошибок.
+- [ ] Админский API: `GET/POST /api/businesses/:businessId/webhook-endpoints`, `PATCH/DELETE .../:endpointId` (URL, события, активность, ротация секрета), `GET /api/businesses/:businessId/webhook-deliveries?status=&eventType=`, `POST /api/businesses/:businessId/webhook-deliveries/:deliveryId/retry`, `GET/POST /api/businesses/:businessId/api-keys`, `DELETE /api/businesses/:businessId/api-keys/:apiKeyId` (отзыв); секрет и ключ показываются один раз при создании.
+
+### Backend: входящие события и идемпотентность
+
+- [ ] Входящий API (аутентификация `X-Api-Key`, ключ хранится хешированным; бронь ищется только в бизнесе ключа, иначе 404):
+  - `PATCH /api/integrations/v1/bookings/:bookingId/status` — перевод `confirmed` → `completed` или `no_show`;
+  - `POST /api/integrations/v1/bookings/:bookingId/cancel` — отмена из внешней системы (освобождает слот, `cancelled_at`, событие `booking.cancelled`).
+- [ ] Идемпотентность и защита от дублей: обязательный `Idempotency-Key` для входящих мутаций; повтор с тем же ключом и тем же телом → сохранённый ответ без повторной операции; тот же ключ с другим телом → `409 IDEMPOTENCY_KEY_REUSED`; повтор события при уже достигнутом целевом статусе с новым ключом → `200` без нового изменения и без дубля события; конкурентные вызовы — транзакция + `SELECT ... FOR UPDATE` по строке брони; недопустимый переход → `409 INVALID_STATUS_TRANSITION`; запись в `booking_events` с `actor_type: 'external'`.
+
+### Mock-external (`apps/mock-external`)
+
+- [ ] `POST /webhooks/booking`: приём событий из нашего API, проверка подписи, дедупликация по `X-Webhook-Id` (повтор помечается `duplicate` и не обрабатывается), журнал (тип, бронь, payload, статус подписи, время, попытки).
+- [ ] UI (порт 3003, русский): настройки подключения (URL нашего API, `X-Api-Key`, `businessId`, секрет проверки подписи — из env или формы); список полученных событий/броней; действия «Завершить (completed)», «Неявка (no_show)», «Отменить из внешней системы» с `Idempotency-Key`; кнопки «Повторить с тем же ключом» (идемпотентность) и «Отправить с новым ключом» (повторное событие); показ ответа API и ошибок.
+- [ ] Docker Compose: сервис `mock-external` (порт 3003) в общей сети; в доках и seed — готовый сценарий настройки (URL webhook `http://mock-external:3003/webhooks/booking`, ключ из админки).
+
+### Frontend (админка)
+
+- [ ] `/admin/$businessId/integrations`: вкладка «Webhooks» (endpoints: URL, события, секрет, вкл/выкл, ротация; журнал доставок с фильтрами, просмотр payload и ответа, повторная доставка), вкладка «API-ключи» (создание, показ ключа один раз, отзыв), подсказка про `mock-external`.
+- [ ] UI-элементы интеграций на `components/ui`: Tabs (UI SDK selection/клавиатура), таблицы доставок, Dialog просмотра payload, Toast об успешной переотправке.
+
+### Тесты
+
+- [ ] Unit-тесты (Vitest): подпись HMAC (детерминированный вектор), расчёт задержек ретраев, конечный автомат статусов и матрица переходов, идемпотентность (тот же ключ и тело → replay; тот же ключ и другое тело → конфликт; целевой статус достигнут → no-op), формирование конвертов событий.
+
+### Документация и TSDoc
+
+- [ ] Fumadocs `integrations/outgoing-webhooks` (события и примеры payload, заголовки, проверка подписи с примером кода, ретраи/backoff, dead letter, ручная переотправка), `integrations/incoming-api` (аутентификация, эндпоинты, матрица переходов, идемпотентность, коды ошибок, curl-примеры), `integrations/mock-external` (запуск, настройка, пошаговый сценарий обмена, sequence-диаграмма).
+- [ ] ADR `adr/003-transactional-outbox`.
+- [ ] TSDoc с `{@link http://localhost:3002/docs/integrations/...}` у воркера, функций подписи, сервисов идемпотентности и переходов статусов.
+
+---
+
+## Этап 10. Надёжность, безопасность и UX-полировка (4)
+
+**Требования `DESC.md`:** 4 (изоляция данных, безопасность, целостность, надёжность, масштабируемость), 3.1 (простота и понятность), 8 (удобство интерфейса).
+**Зависит от:** этапов 3–9.
+**Результат этапа:** проверенные негативные сценарии доступа, устойчивость к ошибкам и гонкам, единый UX и пройденный ручной сквозной smoke-сценарий.
+
+- [ ] **Этап 10 завершён**
+
+### Безопасность и изоляция данных
+
+- [ ] Аудит tenant isolation: каждый админский/клиентский эндпоинт проверяет membership или владение ресурсом; негативные проверки (чужой `businessId`, чужой `hallId`, чужая бронь, клиент на админском эндпоинте, невалидный/отозванный API-ключ, неверная подпись) и таблица проверок в доках.
+- [ ] Сессии и доступы: флаги cookie (httpOnly, SameSite=Lax, Secure в production), проверка Origin для мутаций, rate limiting на OTP и входящий API, хеширование API-ключей и OTP-кодов, секреты только из env, CORS только для разрешённых origin (основной путь — same-origin через прокси).
+- [ ] Валидация и ошибки: все входы через Zod-схемы, единый формат ошибок, без stack trace и деталей БД в ответах, `helmet`, лимит размера тела запроса.
+
+### Надёжность и производительность
+
+- [ ] Транзакции на всех критических операциях (бизнес + владелец, бронь + события, перенос + события, отмена + освобождение слота, промокод + бронь, входящее событие + идемпотентность); проверка миграций «с нуля» и идемпотентности seed.
+- [ ] Индексы под основные запросы (брони по залу/бизнесу/клиенту и времени, доставки по статусу/`next_attempt_at`, промокоды по `business_id` + `code`, членства по `user_id`); проверка планов ключевых запросов.
+- [ ] Healthcheck `GET /api/health` с проверкой БД, graceful shutdown, поведение при недоступности Postgres или mock-сервиса, логи с request-id и контекстом ошибок; воркер не роняет API при недоступности получателя.
+- [ ] Проверка гонок: два одновременных запроса на один слот (API + ограничение БД), повтор входящего webhook с тем же `Idempotency-Key`, параллельные отмена и перенос.
+
+### UX
+
+- [ ] UX-ревизия по скиллу `ui-ux-pro-max` (поиск по доменам `ux`, `style`, `typography`, `chart` и пре-деливери чек-лист из `design-system/hall-booking/MASTER.md`): контраст текста и элементов, состояния hover/focus/disabled/loading, анимации и `prefers-reduced-motion`, z-index, пустые состояния, анти-паттерны; найденные проблемы исправлены, отклонения от `MASTER.md` обоснованы.
+- [ ] Единая визуальная система на Tailwind-токенах (`@theme` из `design-system/hall-booking/MASTER.md`: цвета, отступы, типографика; состояния кнопок и полей), все интерактивные элементы — из `components/ui` (UI SDK behaviors + Tailwind), тосты уведомлений; русские тексты без англицизмов в UI, понятные сообщения ошибок API.
+- [ ] `errorComponent` и `notFoundComponent` в TanStack Router, скелетоны загрузки и пустые состояния на всех страницах; аудит доступности: фокус-стили, клавиатурная навигация в Dialog/Popover/Select/Tabs, возврат фокуса, `aria-*` от UI SDK, адаптивность основных сценариев.
+- [ ] Ручной сквозной smoke-сценарий (чек-лист в доках с результатом): вход админа → онбординг (бизнес, зал, расписание, базовый тариф) → правило тарифа → создание брони → попытка пересечения (409) → перенос → отмена (слот свободен) → публичная ссылка → бронирование клиентом с OTP → личный кабинет и отмена → промокод (скидка, лимит, отмена) → webhook в mock → входящая смена статуса/отмена → повтор с тем же ключом (идемпотентность) → перезапуск compose (данные на месте).
+
+### Документация и TSDoc
+
+- [ ] Fumadocs `architecture/security`, `architecture/reliability` (целостность, exclusion constraint, транзакции, outbox, индексы), `testing` (что покрыто unit-тестами и что проверяется вручную), `troubleshooting` (типичные проблемы запуска, портов, миграций).
+- [ ] TSDoc с `{@link http://localhost:3002/docs/...}` у новых и изменённых функций.
+
+---
+
+## Этап 11. Документация, обоснование решений и сдача (разделы 5–6)
+
+**Требования `DESC.md`:** 5 (стек, архитектура, ограничения, развитие, переход с Bukza, оценка сроков и ресурсов), 6 (исходный код, работающий прототип/инструкция запуска, описание архитектуры, ИИ, фактическое время), 7 (обозначить нереализованное).
+**Зависит от:** этапов 1–10.
+**Результат этапа:** полный комплект поставки: README, Fumadocs со всеми разделами, обоснование решений, план миграции с Bukza, оценка, журналы ИИ и времени, проверенный чистый запуск.
+
+- [ ] **Этап 11 завершён**
+
+### Документация и поставка
+
+- [ ] `README.md` (русский): описание продукта и возможностей, схема архитектуры и ссылки на Fumadocs, быстрый старт (`cp .env.example .env` → `docker compose up --build`), порты и URL (web 3001, api 3000, docs 3002, mock-external 3003), демо-данные и как ими пользоваться, команды разработки, структура репозитория, «реализовано / не реализовано», ссылки на разделы 5–6.
+- [ ] Fumadocs: финальная навигация и вычитка всех страниц (`overview`, `getting-started`, `architecture/*`, `features/*`, `integrations/*`, `api-reference`, `adr/*`, `testing`, `troubleshooting`, `ai-usage`); каждый этап ROADMAP отражён; внутренние ссылки и TSDoc-ссылки валидны.
+- [ ] `adr/tech-decisions` (раздел 5, «Обоснование технических решений»): стек и причины выбора (Fumadocs, TanStack Router/Query, React latest, Tailwind CSS, UI SDK `vercel-labs/ui`, UI UX Pro Max, NestJS, TypeScript, Biome, Drizzle, Zod, PostgreSQL, pnpm workspace, Docker Compose); архитектурные решения (модульный монолит, multi-tenancy, транзакционный outbox, exclusion constraint, OTP-flow, headless-компоненты на UI SDK, дизайн-система из `design-system/hall-booking/MASTER.md`); ограничения текущей реализации (тестовый код `0000`, один рабочий интервал в день, тарифные интервалы в пределах дня, mock вместо amoCRM, только unit-тесты, beta-статус UI SDK и собственные обёртки в `components/ui`, дизайн-рекомендации носят advisory-характер и требуют ручной проверки, нет очереди/платежей/регулярных броней); возможности дальнейшего развития (модули CRM, расписание, клиентская база, финансовый учёт, аналитика, автоматизация; очереди, RLS, выделение сервисов).
+- [ ] `adr/bukza-migration` (переход с Bukza без остановки процессов): инвентаризация 30 залов и расписаний, маппинг сущностей и тарифов, импорт залов/правил/будущих броней, параллельная работа и пилот на 1–2 залах, синхронизация на время пилота, редиректы публичных ссылок, интеграция с amoCRM и внешними системами через webhooks/API, критерии переключения, rollback-план, коммуникация с клиентами.
+- [ ] `adr/commercial-estimate` (предварительная оценка сроков и ресурсов коммерческой версии модуля аренды): объём (роли, оплата/биллинг, уведомления, реальные SMS и amoCRM, регулярные брони, аналитика, мульти-локации, CI/E2E, мониторинг, аудит безопасности), команда по ролям, этапы и ориентировочные сроки, риски и допущения.
+- [ ] `ai-usage` (Fumadocs) и `TIME_LOG.md`: какие ИИ-инструменты и для чего использовались (скиллы TanStack Router, React latest, UI SDK, UI UX Pro Max — подбор дизайн-системы и UX-ревизия; генерация кода, тесты, документация, ревью), что проверялось вручную, фактическое время по этапам (таблица) и итог.
+
+### Приёмка
+
+- [ ] Чистый запуск: удалить контейнеры и тома → `docker compose up --build` → миграции и seed применяются автоматически → сквозной smoke-сценарий из этапа 10 проходит, web/docs/mock/api доступны по своим портам.
+- [ ] `pnpm lint`, `pnpm typecheck`, `pnpm build`, `pnpm test` зелёные; unit-тесты логики бронирования, пересечений, доступности, стоимости, скидок, OTP и идемпотентности проходят.
+- [ ] Проверка правил: нет вложенных тернарных операторов (Biome), у новых и изменённых функций есть TSDoc с `{@link}` на существующие страницы доков, имена переменных доменные, каждый этап отражён в Fumadocs.
+- [ ] Раздел «Нереализованное / Backlog» актуализирован в README и доках.
+- [ ] Все чекбоксы этапов и шагов в `ROADMAP.md` отмечены `[x]`.
+
+---
+
+## Вне объёма прототипа (backlog)
+
+По решению от 26.12.2026 не входят в прототип; перечислены в README и доках как нереализованный функционал с обоснованием приоритетов (`DESC.md`, раздел 7):
+
+- Регулярные бронирования (3.6).
+- Учёт статусов оплаты (3.6).
+- Аналитика по выручке и загрузке залов (3.6).
+- Управление несколькими локациями (3.6).
+- Реальная интеграция с amoCRM (вместо неё — `apps/mock-external`).
+- Реальный SMS-провайдер (используется тестовый код `0000`).
+- Автоматические интеграционные и E2E-тесты, CI (GitHub Actions), публичный деплой.
+- Дополнительные удобства: drag-and-drop в календаре, несколько рабочих интервалов в день, уведомления (email/push), i18n интерфейса, очереди сообщений (Redis/BullMQ) для воркера.
