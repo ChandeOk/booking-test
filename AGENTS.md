@@ -70,7 +70,10 @@
 - strict TypeScript, без `any`, c `noUncheckedIndexedAccess`; не включайте вложенные тернарники
   ни в `.ts`, ни в `.tsx`, ни в конфигах.
 - внешние входы (тела запросов, query, webhook payloads, env) валидируются Zod-схемами из
-  `packages/contracts` или локальными env-схемами приложения;
+  `packages/contracts` или локальными env-схемами приложения; в контроллерах используется
+  встроенный `StandardSchemaValidationPipe` из `@nestjs/common` 12 — схема прикрепляется через
+  `@Body({ schema })`, `@Query({ schema })`, `@Param({ schema })` (собственный `ZodValidationPipe`
+  не пишем; актуальная документация — https://docs.nestjs.com/application/validation);
 - тенантные запросы скоупятся по `business_id` и проверяют membership (`BusinessMemberGuard`, этап 3);
 - код, имена, TSDoc и комментарии — на английском; UI и документация — на русском;
 - комментарии — только о причинах, обходах и trade-off (1–2 строки), не пересказывайте код;

@@ -55,7 +55,11 @@ description: Скиллы, обязательные правила кода, TSD
 6. **Дополнительно.**
    - strict TypeScript, без `any`, с `noUncheckedIndexedAccess`;
    - внешние входы (HTTP-тела, env, query, webhook payloads) валидируются только Zod-схемами из
-     `packages/contracts` (или локальными env-схемами приложения);
+     `packages/contracts` (или локальными env-схемами приложения); в контроллерах —
+     встроенный `StandardSchemaValidationPipe` из `@nestjs/common` 12: схема передаётся через
+     `@Body({ schema })`, `@Query({ schema })`, `@Param({ schema })`, собственный `ZodValidationPipe`
+     не пишется; входные DTO — `z.strictObject()` (лишние ключи отклоняются), для path/query —
+     `z.coerce.*`; подробности: https://docs.nestjs.com/application/validation;
    - любой запрос к тенантным данным скоупится по `business_id` и проверяет membership;
    - код, имена, TSDoc, комментарии — на английском; UI и документация — на русском;
    - комментарии в коде — только там, где без них легко ошибиться (причина, обход бага, trade-off);

@@ -28,6 +28,9 @@ description: Границы модулей, слои API и взаимодейс
 2. ER-модель всех сущностей и миграции.
 3. Мультитенантность: `business_id` в тенантных таблицах, tenant-scope в репозиториях, проверка
    membership в guard.
-4. Единые механизмы API: `ZodValidationPipe`, фильтр ошибок `{ code, message, details?, requestId }`,
-   request-id, structured logging, OpenAPI.
+4. Единые механизмы API: встроенный `StandardSchemaValidationPipe` из `@nestjs/common` 12 (Zod-схемы
+   из `packages/contracts` через `schema` в `@Body`/`@Query`/`@Param`, собственный pipe не нужен),
+   `exceptionFactory` и фильтр ошибок `{ code, message, details?, requestId }`, request-id,
+   structured logging, OpenAPI (`@nestjs/swagger` 12 читает Standard Schema и конвертирует Zod 4.2+
+   через `~standard.jsonSchema`).
 5. ADR-001 (модульный монолит и мультитенантность) и ADR-002 (работа со временем и таймзонами).
