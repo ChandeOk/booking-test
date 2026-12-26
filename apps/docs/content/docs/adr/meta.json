@@ -4,6 +4,9 @@
     "001-modular-monolith-and-tenancy",
     "002-time-handling",
     "003-transactional-outbox",
-    "004-tailwind-and-ui-sdk"
+    "004-tailwind-and-ui-sdk",
+    "tech-decisions",
+    "bukza-migration",
+    "commercial-estimate"
   ]
 }

@@ -528,3 +528,64 @@
 - **Где отражено:** `ROADMAP.md` (этап 10 отмечен завершённым), `packages/contracts`, `apps/api`,
   `apps/web`, `apps/docs`, `AGENTS.md`, `TIME_LOG.md`, `AI_USAGE.md`, коммит
   `feat(stage-10): security, reliability and UX polish` (`5d9edcf`).
+
+### 17. Флоу проверки приложения и старт этапа 11 без ADR (26.12.2026, 12:24–12:32 UTC)
+
+- **Правка пользователя:** «Ознакомься с DESC.md и ROADMAP.md. Подготовь флоу проверки приложения и
+  сохрани в отдельный .md файл. После, начни этап 11 кроме adr. Когда дойдем до adr пунктов, задай
+  вопросы по каждому, я отвечу и соберешь в .md файлы».
+- **Что сделано:**
+  - создан корневой `VERIFICATION.md` — пошаговый флоу проверки приложения (чистый запуск, БД/миграции/
+    seed, админский и клиентский UI, API-команды, промокоды, интеграции/mock-external, безопасность,
+    гонки, восстановление, UX, документация, итоговая таблица);
+  - начат этап 11 без ADR-пунктов: создан `README.md` (возможности, архитектура, быстрый старт, порты,
+    демо-данные и сценарий демонстрации, команды, структура, реализовано/не реализовано, ссылки на
+    разделы 5–6); добавлена страница Fumadocs `ai-usage` и пункт навигации; обновлён `TIME_LOG.md`
+    (не-ADR часть этапа 11) и `AI_USAGE.md` (раздел этапа 11); вычищены устаревшие места Fumadocs
+    (миграции `0000`–`0004`, авто-миграции/seed, заглушки разделов, дубль в `features/index`,
+    нейтральный футер, раздел «Нереализованное / Backlog» в `index`);
+  - для соответствия приёмке чистого запуска `api` в Docker Compose теперь после миграций выполняет
+    идемпотентный seed (`run-migrations` → `run-seed` → `main`); исправлены переменные mock-external в
+    `.env.example` (`API_BASE_URL` вместо неиспользуемых `API_INTERNAL_URL`/`MOCK_API_BASE_URL`);
+    подписи этапа в шапке/футере web заменены на нейтральные;
+  - проверено: `pnpm lint`, `pnpm typecheck`, `pnpm test` (298), `pnpm build`; статическая проверка
+    172 MDX-ссылок и 1025 TSDoc-ссылок `@link` (битых нет); чистый запуск `docker compose down -v` →
+    `docker compose up --build -d --wait` (авто-миграции и seed, 15 таблиц, 5 миграций, exclusion
+    constraint, повторный seed вставил 0); сквозной API smoke (OTP, бронь, `409`, перенос, отмена,
+    промокод, публичная бронь, отмена в кабинете, 7 webhook-доставок `delivered`, входящие
+    статус/replay/конфликт/noop/отмена); `Origin`/`400`/`413`; headless Chrome по web и
+    `/docs/ai-usage`;
+  - ADR-пункты этапа 11 (`tech-decisions`, `bukza-migration`, `commercial-estimate`) не создавались:
+    по договорённости пользователю задаются вопросы по каждому, ответы собираются в `.md`-файлы
+    ADR, после чего этап 11 финализируется и коммитится.
+- **Где отражено:** `VERIFICATION.md`, `README.md`, `TIME_LOG.md`, `AI_USAGE.md`, `AGENTS.md`,
+  `apps/docs/content/docs/ai-usage.mdx`, `apps/docs/content/docs/meta.json`,
+  `apps/docs/content/docs/index.mdx`, `features/*`, `getting-started.mdx`,
+  `integrations/mock-external.mdx`, `testing.mdx`, `contributing.mdx`, `apps/api/Dockerfile`,
+  `.env.example`, `apps/web/src/routes/{index,__root}.tsx`, `ROADMAP.md` (не-ADR шаги этапа 11).
+
+### 18. Ответы по ADR-разделам 5–6 и завершение этапа 11 (26.12.2026, 12:32–12:49 UTC)
+
+- **Правка пользователя (ответы на вопросы по ADR):**
+  - `tech-decisions`: TypeScript — знакомый язык команды; NestJS сохраняет структуру и позволяет
+    добавлять расширения модульно; Next/SSR не нужны, TanStack Router + Query — стандарт для SPA;
+    Drizzle — меньший оверхэд и достаточная популярность; решения по ИИ выбраны под стек и упрощают
+    сопровождение кода человеком и ИИ; документация на старте упрощает разработку до 1.0; Luxon —
+    из-за IANA-таймзон по умолчанию в отличие от `date-fns`.
+  - `bukza-migration`: полной картины текущих процессов пока нет — её нужно получить; сначала
+    параллельный запуск одного зала с проверкой в проде, затем подгонка «ручек» и пилот 1–2 недели.
+  - `commercial-estimate`: ориентироваться на 3 месяца при условии согласованных UI и ТЗ.
+- **Что сделано:**
+  - созданы страницы Fumadocs `adr/tech-decisions` (ADR-005), `adr/bukza-migration` (ADR-006),
+    `adr/commercial-estimate` (ADR-007) — инженерный стиль без воды, на основе ответов пользователя
+    и ограничений прототипа (стек/архитектура/ограничения/развитие; инвентаризация → маппинг/импорт
+    → пилот 1 зала 1–2 недели → волны/rollback; 3 месяца, объём, команда ~4,25 FTE, план по неделям,
+    риски);
+  - обновлены `adr/meta.json`, карта и статус в `index.mdx`, чекбоксы этапа 11 в `ROADMAP.md`
+    (этап 11 отмечен завершённым), `TIME_LOG.md` (этап 11 — ~25 мин, итого этапы 1–11 — ~204 мин),
+    `AI_USAGE.md` (раздел этапа 11 дополнен ADR и финальными проверками);
+  - проверены `pnpm lint`, `pnpm typecheck`, `pnpm test` (298), `pnpm build`, 187 MDX- и 1025
+    TSDoc-ссылок (битых нет), страницы ADR в собранном docs-контейнере.
+- **Где отражено:** `apps/docs/content/docs/adr/{tech-decisions,bukza-migration,commercial-estimate}.mdx`,
+  `apps/docs/content/docs/adr/meta.json`, `apps/docs/content/docs/index.mdx`, `ROADMAP.md`,
+  `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-11): documentation, rationale and delivery`.

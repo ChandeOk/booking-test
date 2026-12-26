@@ -10,6 +10,7 @@
     "integrations",
     "testing",
     "troubleshooting",
+    "ai-usage",
     "adr"
   ]
 }

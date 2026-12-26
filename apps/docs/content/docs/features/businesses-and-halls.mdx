@@ -171,6 +171,8 @@ Slug — сегмент публичной ссылки `http://localhost:3001/b
 | `/admin/$businessId/halls/$hallId/schedule` | редактор расписания зала (`ScheduleEditor`) |
 | `/admin/$businessId/halls/$hallId/pricing` | правила тарифов зала и калькулятор-превью ([подробнее](/docs/features/pricing#frontend)) |
 | `/admin/$businessId/calendar` | единый [календарь администратора](/docs/features/admin-calendar), сюда ведёт кнопка «Перейти в календарь» из онбординга |
+| `/admin/$businessId/promo-codes` | управление [промокодами](/docs/features/promo-codes) |
+| `/admin/$businessId/integrations` | [webhooks, журнал доставок и API-ключи](/docs/integrations/outgoing-webhooks) |
 | `/admin/$businessId/settings` | настройки бизнеса (владелец — редактирование, администратор — просмотр) |
 
 Элементы и поведение:
@@ -180,9 +182,10 @@ Slug — сегмент публичной ссылки `http://localhost:3001/b
   переходит на `/admin/$businessId/halls`. Текущий `businessId` извлекается из пути
   (`extractBusinessIdFromPathname`).
 - **Навигация.** `ShellLayout` принимает `ReactNode[]` в `navItems`; ссылки — `ShellNavLink`
-  (создан через `createLink`, активный пункт получает `data-status="active"`), заглушки будущих
-  разделов — `ShellNavStub` с подсказкой («Тарифы · в зале» — правила привязаны к залу, «Промокоды · этап 8»,
-  «Интеграции · этап 9»).
+  (создан через `createLink`, активный пункт получает `data-status="active"`), заглушка
+  `ShellNavStub` осталась только у пункта «Тарифы · в зале» (правила привязаны к залу и открываются
+  из карточки зала). Остальные разделы — рабочие ссылки: «Календарь», «Залы и расписание»,
+  «Промокоды», «Интеграции», «Настройки».
 - **Диалог зала** (`HallFormDialog`): `Dialog` UI SDK; поля «Название зала», «Описание»,
   «Вместимость, чел.» и при создании «Базовый тариф, ₽/час» (по умолчанию 1500). Валидация локальная,
   ошибка API показывается в диалоге через `getHallErrorMessage` (`HALL_NAME_TAKEN`, `HALL_NOT_FOUND`,

@@ -189,8 +189,8 @@ sequenceDiagram
 | Маршрут | Guard (`beforeLoad`) | Назначение |
 | --- | --- | --- |
 | `/login` | нет (если сессия уже есть — редирект) | двухшаговая форма: телефон → код |
-| `/admin` и `/admin/**` | `ensureQueryData(sessionQueryOptions())`; нет сессии → `/login?redirect=...` | layout админки (шапка, переключатель бизнесов, «Выйти»), список бизнесов, разделы бизнеса (`/admin/$businessId/halls`, `/schedule`, `/settings`, заглушки `calendar` и `pricing`) |
-| `/account` и `/account/` | то же | layout личного кабинета клиента и заглушка «Мои брони» |
+| `/admin` и `/admin/**` | `ensureQueryData(sessionQueryOptions())`; нет сессии → `/login?redirect=...` | layout админки (шапка, переключатель бизнесов, «Выйти»), список бизнесов, разделы бизнеса (`/admin/$businessId/calendar`, `/halls`, `/promo-codes`, `/integrations`, `/settings`) |
+| `/account` и `/account/**` | то же | layout личного кабинета клиента и страница `/account/bookings` («Мои брони») |
 | `/onboarding` | то же | визард создания бизнеса и первого зала (см. [Онбординг](/docs/features/onboarding)) |
 
 Страница `/login` (`apps/web/src/routes/login.tsx`):

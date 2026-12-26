@@ -28,8 +28,9 @@ description: Unit-тесты доменной логики, ручной smoke-�
 
 ## Ручной smoke-сценарий этапа 10 [#smoke]
 
-Проверено 26.12.2026 после чистого запуска (`docker compose down -v` → миграции → seed →
-`docker compose up -d`) через прокси web `/api` (`http://localhost:3001/api`) скриптом и `curl`.
+Проверено 26.12.2026 после чистого запуска (`docker compose down -v` → миграции и seed →
+`docker compose up -d`; теперь `api` выполняет миграции и seed автоматически) через прокси web
+`/api` (`http://localhost:3001/api`) скриптом и `curl`.
 Сводка результата:
 
 | Шаг | Результат |
@@ -116,10 +117,10 @@ description: Unit-тесты доменной логики, ручной smoke-�
 
 ```bash
 pnpm lint && pnpm typecheck && pnpm test && pnpm build
-docker compose down -v && docker compose up -d --build
-docker compose up -d postgres && pnpm db:migrate && pnpm db:seed && pnpm db:seed
+docker compose down -v && docker compose up -d --build   # api сам применит миграции и идемпотентный seed
+docker compose up -d postgres && pnpm db:migrate && pnpm db:seed && pnpm db:seed  # локальный запуск вне Compose
 curl http://localhost:3000/api/health
-# smoke-сценарий, гонки и проверки безопасности — по таблицам выше
+# smoke-сценарий, гонки и проверки безопасности — по таблицам выше и в корневом VERIFICATION.md
 ```
 
 При изменении логики бронирования, пересечений, доступности, стоимости, скидок, OTP,

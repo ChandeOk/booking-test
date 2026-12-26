@@ -6,20 +6,22 @@
 
 ## Карта репозитория
 
-| Путь                                   | Что это                                                                                                        |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `ROADMAP.md`                           | план из 11 этапов; чекбоксы этапов и шагов — единственный трекер прогресса                                     |
-| `REVS.md`                              | мини-чейнджлог правок, которые пользователь озвучил в рамках текущей сессии; пополняется по ходу работы        |
-| `DESC.md`                              | исходное описание требований заказчика                                                                         |
-| `AGENTS.md`                            | этот файл: обязательные правила                                                                                |
-| `apps/api`                             | NestJS 12 (Express), Drizzle ORM, PostgreSQL, Zod, Vitest; префикс `/api`                                      |
-| `apps/web`                             | Vite SPA: React 19, TanStack Router (file-based), TanStack Query, Tailwind CSS 4, UI SDK                       |
-| `apps/docs`                            | Fumadocs 17 на Next.js 16, контент — `apps/docs/content/docs` (включая `testing` и `troubleshooting` этапа 10) |
-| `apps/mock-external`                   | NestJS-имитация внешней системы (интеграции этапа 9)                                                           |
-| `packages/contracts`                   | общие Zod-схемы и типы (`@booking/contracts`)                                                                  |
-| `design-system/hall-booking/MASTER.md` | дизайн-система от `ui-ux-pro-max`: токены, палитра, типографика, UX-чек-лист                                   |
-| `.agents/skills`, `.opencode/skills`   | проектные скиллы агента (см. ниже)                                                                             |
-| `skills-lock.json`                     | зафиксированные источники скиллов, установленных через `skills` CLI                                            |
+| Путь                                   | Что это                                                                                                          |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `ROADMAP.md`                           | план из 11 этапов; чекбоксы этапов и шагов — единственный трекер прогресса                                       |
+| `VERIFICATION.md`                      | пошаговый флоу проверки приложения: чистый запуск, UI/API-сценарии, негативные проверки, гонки, UX               |
+| `README.md`                            | обзор продукта, быстрый старт, демо-данные, структура, реализовано/не реализовано, ссылки на разделы 5–6         |
+| `REVS.md`                              | мини-чейнджлог правок, которые пользователь озвучил в рамках текущей сессии; пополняется по ходу работы          |
+| `DESC.md`                              | исходное описание требований заказчика                                                                           |
+| `AGENTS.md`                            | этот файл: обязательные правила                                                                                  |
+| `apps/api`                             | NestJS 12 (Express), Drizzle ORM, PostgreSQL, Zod, Vitest; префикс `/api`                                        |
+| `apps/web`                             | Vite SPA: React 19, TanStack Router (file-based), TanStack Query, Tailwind CSS 4, UI SDK                         |
+| `apps/docs`                            | Fumadocs 17 на Next.js 16, контент — `apps/docs/content/docs` (включая `testing`, `troubleshooting`, `ai-usage`) |
+| `apps/mock-external`                   | NestJS-имитация внешней системы (интеграции этапа 9)                                                             |
+| `packages/contracts`                   | общие Zod-схемы и типы (`@booking/contracts`)                                                                    |
+| `design-system/hall-booking/MASTER.md` | дизайн-система от `ui-ux-pro-max`: токены, палитра, типографика, UX-чек-лист                                     |
+| `.agents/skills`, `.opencode/skills`   | проектные скиллы агента (см. ниже)                                                                               |
+| `skills-lock.json`                     | зафиксированные источники скиллов, установленных через `skills` CLI                                              |
 
 Порты локально: web — 3001, api — 3000, docs — 3002, mock-external — 3003, postgres — 5432.
 

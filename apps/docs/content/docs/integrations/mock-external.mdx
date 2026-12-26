@@ -87,8 +87,9 @@ eventId, signatureStatus, attempt }`.
 
 ## Пошаговый сценарий обмена [#scenario]
 
-1. `docker compose up --build`; при необходимости один раз выполнить seed
-   (`docker compose exec api node dist/database/run-seed.js`) — появится демо-endpoint и демо-ключ.
+1. `docker compose up --build`: контейнер `api` применяет миграции и идемпотентный seed
+   автоматически — появляются демо-endpoint и демо-ключ. При необходимости seed можно запустить
+   повторно (`docker compose exec api node dist/database/run-seed.js`) — он не дублирует данные.
 2. Откройте админку → бизнес Demo Studio → **Календарь**, создайте бронь (например, на свободный
    слот). Воркер API в течение ~2 секунд отправит `booking.created` на
    `http://mock-external:3003/webhooks/booking` с заголовками `X-Webhook-Id`,

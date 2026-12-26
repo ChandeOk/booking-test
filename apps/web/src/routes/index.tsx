@@ -30,7 +30,7 @@ function HomePage() {
     <div className="flex flex-col gap-2xl">
       <section className="rounded-card border border-border bg-card p-lg shadow-sm md:p-3xl">
         <p className="text-sm font-semibold tracking-wide text-primary uppercase">
-          Этап 10 — безопасность, надёжность и удобство
+          Прототип SaaS-платформы · аренда залов
         </p>
         <h1 className="mt-md max-w-3xl text-3xl leading-tight font-bold text-foreground md:text-5xl">
           Онлайн-бронирование и управление арендой залов

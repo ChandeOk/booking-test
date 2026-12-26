@@ -16,7 +16,9 @@ cp .env.example .env
 docker compose up --build
 ```
 
-После сборки и старта сервисов проверьте API:
+При старте контейнер `api` автоматически применяет миграции и идемпотентный seed, поэтому
+демо-данные (`Demo Studio`) доступны сразу после поднятия сервисов. После сборки и старта сервисов
+проверьте API:
 
 ```bash
 curl http://localhost:3000/api/health
@@ -32,7 +34,7 @@ curl http://localhost:3000/api/health
 
 | Сервис | Адрес | Назначение |
 | --- | --- | --- |
-| `web` | http://localhost:3001 | SPA администратора и клиентов: `/`, `/ui-kit` (далее — админка, публичное бронирование, личный кабинет) |
+| `web` | http://localhost:3001 | SPA администратора и клиентов: `/`, `/login`, `/onboarding`, `/admin`, `/account`, `/book/<slug>`, `/ui-kit` |
 | `api` | http://localhost:3000/api | NestJS API, health-check — `/api/health` |
 | `docs` | http://localhost:3002/docs | Эта документация (Fumadocs) |
 | `mock-external` | http://localhost:3003 | Имитация внешней системы: приём webhooks, журнал, входящие события (этап 9) |
@@ -42,7 +44,7 @@ curl http://localhost:3000/api/health
 
 - `postgres` — `postgres:17-alpine` с healthcheck `pg_isready` и volume `postgres_data`.
 - `api` собирается multi-stage из `apps/api/Dockerfile`; при старте команда контейнера применяет
-  миграции (`node dist/database/migrate.js`) и запускает `node dist/main.js`.
+  миграции, выполняет идемпотентный seed и запускает `node dist/main.js`.
 - `web` собирается Vite и раздаётся `nginx`; nginx проксирует `/api` на `http://api:3000`, поэтому
   SPA и API работают на одном origin (cookie-сессия этапа 3 не требует CORS).
 - `docs` — приложение Fumadocs (Next.js) на порту 3002, базовый путь `/docs`.
@@ -147,12 +149,16 @@ pnpm --filter @booking/api build   # сборка в apps/api/dist
   - `0000_baseline.sql` — расширение `btree_gist`;
   - `0001_core_schema.sql` — таблицы, enum-ы, индексы, внешние ключи и CHECK-ограничения;
   - `0002_bookings_no_overlap.sql` — exclusion-ограничение `bookings_hall_no_overlap`
-    (подтверждённые брони одного зала не могут пересекаться).
+    (подтверждённые брони одного зала не могут пересекаться);
+  - `0003_hall_name_ci_unique.sql` — уникальность имени зала без учёта регистра внутри бизнеса;
+  - `0004_pricing_rule_fallback_flag.sql` — флаг `is_fallback` и частичный unique-индекс
+    базового тарифа зала.
 - Применение миграций: `pnpm db:migrate` (`tsx src/database/run-migrations.ts`) или
   `node dist/database/run-migrations.js` в контейнере (выполняется до старта API). Журнал миграций
   Drizzle хранит в схеме `drizzle`.
 - Генерация новой миграции: `pnpm db:generate` (нужен `drizzle-kit`); для ручного SQL — `drizzle-kit generate --custom --name <имя>`.
-- Seed: `pnpm db:seed` — идемпотентно создаёт демо-данные (см. ниже).
+- Seed: `pnpm db:seed` — идемпотентно создаёт демо-данные (см. ниже). В Docker Compose seed
+  запускается автоматически при старте `api`; повторный запуск ничего не дублирует.
 
 Локальный запуск скриптов использует `DATABASE_URL` с хостом `localhost`.
 
@@ -162,7 +168,7 @@ pnpm --filter @booking/api build   # сборка в apps/api/dist
 
 | Сущность | Значение |
 | --- | --- |
-| Владелец | телефон `+7 900 000-00-01`, имя «Демо-владелец» (вход с OTP `0000` появится в этапе 3) |
+| Владелец | телефон `+7 900 000-00-01`, имя «Демо-владелец» (вход на `/login` с OTP `0000`) |
 | Бизнес | «Demo Studio», slug `demo-studio`, таймзона `Europe/Moscow` |
 | Залы | «Зал А» — 40 мест, 1500 ₽/час; «Зал Б» — 25 мест, 1200 ₽/час; «Зал В» — 15 мест, 900 ₽/час |
 | Расписание | все 7 дней, 10:00–22:00 |

@@ -22,4 +22,4 @@ ENV NODE_ENV=production
 COPY --from=build /app /app
 WORKDIR /app/apps/api
 EXPOSE 3000
-CMD ["sh", "-c", "node dist/database/run-migrations.js && node dist/main.js"]
+CMD ["sh", "-c", "node dist/database/run-migrations.js && node dist/database/run-seed.js && node dist/main.js"]
