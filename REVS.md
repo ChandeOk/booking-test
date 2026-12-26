@@ -492,4 +492,4 @@
 - **Где отражено:** `ROADMAP.md` (этап 9 отмечен завершённым, добавлено уточнение этапа 9 в
   «Принятые решения»), `packages/contracts`, `apps/api`, `apps/mock-external`, `apps/web`, `apps/docs`,
   `AGENTS.md`, `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-9): integrations, webhooks and mock external`
-  (`<stage-9-commit>`).
+  (`f95e3c8`).
