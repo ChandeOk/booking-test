@@ -387,4 +387,4 @@
 - **Где отражено:** `ROADMAP.md` (этап 7 отмечен завершённым, добавлено уточнение этапа 7 в
   «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
   `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-7): public booking page and client account`
-  (`<stage-7-commit>`).
+  (`572f94b`).
