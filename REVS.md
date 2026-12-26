@@ -527,4 +527,4 @@
   сохранением данных.
 - **Где отражено:** `ROADMAP.md` (этап 10 отмечен завершённым), `packages/contracts`, `apps/api`,
   `apps/web`, `apps/docs`, `AGENTS.md`, `TIME_LOG.md`, `AI_USAGE.md`, коммит
-  `feat(stage-10): security, reliability and UX polish`.
+  `feat(stage-10): security, reliability and UX polish` (`5d9edcf`).
