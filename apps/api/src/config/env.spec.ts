@@ -46,4 +46,21 @@ describe('parseEnv', () => {
     ).toBe(false);
     expect(() => parseEnv({ DATABASE_URL: localDatabaseUrl, OPENAPI_ENABLED: 'yes' })).toThrow();
   });
+
+  it('keeps a default session secret, rejects a short secret and parses COOKIE_SECURE', () => {
+    expect(parseEnv({ DATABASE_URL: localDatabaseUrl }).SESSION_SECRET).toHaveLength(38);
+    expect(
+      parseEnv({ DATABASE_URL: localDatabaseUrl, SESSION_SECRET: 'x'.repeat(32) }).SESSION_SECRET,
+    ).toBe('x'.repeat(32));
+    expect(() =>
+      parseEnv({ DATABASE_URL: localDatabaseUrl, SESSION_SECRET: 'too-short' }),
+    ).toThrow();
+    expect(parseEnv({ DATABASE_URL: localDatabaseUrl }).COOKIE_SECURE).toBeUndefined();
+    expect(parseEnv({ DATABASE_URL: localDatabaseUrl, COOKIE_SECURE: 'true' }).COOKIE_SECURE).toBe(
+      true,
+    );
+    expect(parseEnv({ DATABASE_URL: localDatabaseUrl, COOKIE_SECURE: 'false' }).COOKIE_SECURE).toBe(
+      false,
+    );
+  });
 });

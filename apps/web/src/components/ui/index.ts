@@ -2,6 +2,7 @@ export * from './button';
 export * from './combobox';
 export * from './dialog';
 export * from './field';
+export * from './otp-input';
 export * from './popover';
 export * from './select';
 export * from './tabs';

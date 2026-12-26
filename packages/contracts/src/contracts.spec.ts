@@ -8,10 +8,12 @@ import {
   createPromoCodeSchema,
   ERROR_CODES,
   hallScheduleSchema,
+  normalizePhoneInput,
   phoneSchema,
   promoCodeValueSchema,
   quoteRequestSchema,
   requestOtpSchema,
+  verifyOtpSchema,
 } from './index.js';
 
 const validUuid = '00000000-0000-4000-8000-000000000001';
@@ -27,6 +29,27 @@ describe('common contracts', () => {
 
   it('normalizes promo codes to upper case and trims spaces', () => {
     expect(promoCodeValueSchema.parse('  demo10 ')).toBe('DEMO10');
+  });
+
+  it('normalizes Russian phone input to +7XXXXXXXXXX', () => {
+    expect(normalizePhoneInput('+7 900 000-00-01')).toBe('+79000000001');
+    expect(normalizePhoneInput('8 (900) 000-00-01')).toBe('+79000000001');
+    expect(normalizePhoneInput('79000000001')).toBe('+79000000001');
+    expect(normalizePhoneInput('9000000001')).toBe('+79000000001');
+    expect(normalizePhoneInput('+1 555 000 0000')).toBeNull();
+    expect(normalizePhoneInput('12345')).toBeNull();
+  });
+
+  it('accepts raw phone input in OTP request schemas and returns a canonical phone', () => {
+    expect(requestOtpSchema.parse({ phone: '8 (900) 000-00-01' })).toEqual({
+      phone: '+79000000001',
+    });
+    expect(verifyOtpSchema.parse({ phone: '+7 900 000 00 01', code: '0000' })).toEqual({
+      phone: '+79000000001',
+      code: '0000',
+    });
+    const invalidResult = requestOtpSchema.safeParse({ phone: 'not-a-phone' });
+    expect(invalidResult.success).toBe(false);
   });
 
   it('strips unknown keys from request DTOs (z.object policy)', () => {

@@ -1,12 +1,13 @@
 import type { Request } from 'express';
-import type { TenantScope } from '../tenant/tenant-scope';
+import type { RequestActor, TenantScope } from '../tenant/tenant-scope';
 
 /**
- * Express request enriched by `requestContextMiddleware` (and, after stage 3, by auth guards).
+ * Express request enriched by `requestContextMiddleware` and auth guards.
  *
- * @remarks `requestId` is assigned for every request; `tenantScope` is set by `BusinessMemberGuard` on tenant routes. See {@link http://localhost:3002/docs/api-reference#request-id | Request id}.
+ * @remarks `requestId` is assigned for every request; `actor` is set by the global `AuthGuard`; `tenantScope` is set by `BusinessMemberGuard` on tenant routes. See {@link http://localhost:3002/docs/api-reference#request-id | Request id} and {@link http://localhost:3002/docs/features/auth#guards | Auth guards}.
  */
 export interface RequestWithContext extends Request {
   requestId?: string;
+  actor?: RequestActor;
   tenantScope?: TenantScope;
 }

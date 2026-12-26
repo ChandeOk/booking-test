@@ -121,6 +121,7 @@ export function calculateBookingPrice(bookingInterval, pricingRules) {
 | `apps/api/src/common/openapi/*` | `/docs/api-reference#openapi` |
 | `apps/api/src/common/tenant/*`, `apps/api/src/modules/businesses/*` | `/docs/architecture/multi-tenancy#tenant-scope` |
 | `apps/api/src/common/time/*` | `/docs/adr/002-time-handling` |
+| `apps/api/src/modules/auth/*`, `apps/web/src/features/auth/*`, `apps/web/src/routes/login.tsx` | `/docs/features/auth` (`#flow`, `#limits`, `#session`, `#guards`, `#public-routes`, `#frontend`) |
 | `packages/contracts/src/*` | `/docs/api-reference#contracts` (таблица контрактов), `/docs/architecture/domain-model` |
 | `apps/mock-external/**` | `/docs/getting-started#mock-external` |
 | `apps/web/src/components/ui/**` | `/docs/contributing#tailwind-and-ui-sdk` |
@@ -147,6 +148,9 @@ TSDoc в том же коммите.
 - **Request id** — `requestContextMiddleware` назначает `request.requestId`, дублирует его в
   заголовок `X-Request-Id` и пишет JSON access-log; в контроллерах используйте `request.requestId`
   только для логов, в ответ клиенту его добавляет фильтр.
+- **Доступ** — глобальный `AuthGuard` (`APP_GUARD`) защищает все маршруты; публичные помечаются
+  `@Public()`; актор доступен через `@CurrentUser()` (`request.actor`); для маршрутов с `:businessId`
+  используйте `@UseGuards(AuthGuard, BusinessMemberGuard)` — см. [Авторизация](/docs/features/auth#guards).
 - **Тенантность** — `businessId` берётся только из `request.tenantScope` (заполняет guard) или из
   API-ключа; репозитории фильтруют по `business_id`, чужой ресурс — `NOT_FOUND`.
 - **Время** — только через `apps/api/src/common/time/time.ts` (Luxon): хранение UTC, расписания и

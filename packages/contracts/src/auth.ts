@@ -1,14 +1,20 @@
 import { z } from 'zod';
 import { businessMembershipSchema } from './business.js';
-import { isoDateTimeSchema, otpCodeSchema, phoneSchema, uuidSchema } from './common.js';
+import {
+  isoDateTimeSchema,
+  otpCodeSchema,
+  phoneInputSchema,
+  phoneSchema,
+  uuidSchema,
+} from './common.js';
 
 /**
  * Request body of `POST /api/auth/otp/request`.
  *
- * @remarks See {@link http://localhost:3002/docs/features/auth | Authentication}.
+ * @remarks `phone` accepts raw user input and is normalized to `+7XXXXXXXXXX`. See {@link http://localhost:3002/docs/features/auth | Authentication}.
  */
 export const requestOtpSchema = z.object({
-  phone: phoneSchema,
+  phone: phoneInputSchema,
 });
 
 /**
@@ -29,12 +35,19 @@ export const requestOtpResponseSchema = z.object({
 });
 
 /**
- * Request body of `POST /api/auth/otp/verify`.
+ * Response body of `POST /api/auth/otp/request`.
  *
  * @remarks See {@link http://localhost:3002/docs/features/auth | Authentication}.
  */
+export type RequestOtpResponse = z.infer<typeof requestOtpResponseSchema>;
+
+/**
+ * Request body of `POST /api/auth/otp/verify`.
+ *
+ * @remarks `phone` is normalized to `+7XXXXXXXXXX`; `code` is exactly 4 digits. See {@link http://localhost:3002/docs/features/auth | Authentication}.
+ */
 export const verifyOtpSchema = z.object({
-  phone: phoneSchema,
+  phone: phoneInputSchema,
   code: otpCodeSchema,
 });
 

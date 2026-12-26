@@ -3,9 +3,45 @@ import { z } from 'zod';
 /**
  * Russian phone number in the normalized `+7XXXXXXXXXX` format.
  *
- * @remarks See {@link http://localhost:3002/docs/architecture/domain-model | Domain model}.
+ * @remarks Used for stored entities and API responses. See {@link http://localhost:3002/docs/architecture/domain-model | Domain model}.
  */
 export const phoneSchema = z.string().regex(/^\+7\d{10}$/, 'Phone must be in +7XXXXXXXXXX format');
+
+/**
+ * Normalizes user-entered Russian phone input to the canonical `+7XXXXXXXXXX` format.
+ *
+ * @param rawPhone - Phone typed by a user: `+7 900 000-00-01`, `8 (900) 000-00-01`, `79000000001`, `9000000001`, etc.
+ * @returns Canonical `+7XXXXXXXXXX` phone, or `null` when the input is not a valid Russian number.
+ * @remarks Shared by the API and the web login form. See {@link http://localhost:3002/docs/features/auth#phone | Phone normalization}.
+ */
+export function normalizePhoneInput(rawPhone: string): string | null {
+  const digits = rawPhone.replace(/\D/g, '');
+
+  if (digits.length === 11 && (digits.startsWith('7') || digits.startsWith('8'))) {
+    return `+7${digits.slice(1)}`;
+  }
+  if (digits.length === 10) {
+    return `+7${digits}`;
+  }
+  return null;
+}
+
+/**
+ * Zod schema for phone input fields: accepts raw user input and normalizes it to `+7XXXXXXXXXX`.
+ *
+ * @remarks On invalid input reports a custom issue; the output is always a canonical phone. See {@link http://localhost:3002/docs/features/auth#phone | Phone normalization}.
+ */
+export const phoneInputSchema = z.string().transform((rawPhone, ctx) => {
+  const normalizedPhone = normalizePhoneInput(rawPhone);
+  if (normalizedPhone === null) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'Phone must be a Russian number in +7XXXXXXXXXX format',
+    });
+    return z.NEVER;
+  }
+  return normalizedPhone;
+});
 
 /**
  * UUID v4-compatible identifier used by every entity.

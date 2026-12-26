@@ -1,11 +1,13 @@
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
-import { createRootRoute, Link, Outlet } from '@tanstack/react-router';
+import { createRootRouteWithContext, Link, Outlet } from '@tanstack/react-router';
 import { TanStackRouterDevtools } from '@tanstack/react-router-devtools';
 import { ToastRegion } from '../components/ui';
+import type { RouterContext } from '../lib/router-context';
 
 const navigationLinks = [
   { to: '/', label: 'Главная' },
   { to: '/ui-kit', label: 'UI-кит' },
+  { to: '/login', label: 'Вход' },
 ] as const;
 
 const docsUrl = 'http://localhost:3002/docs';
@@ -51,7 +53,7 @@ function RootLayout() {
       <footer className="border-t border-border bg-card">
         <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-sm px-lg py-md text-sm text-muted-foreground">
           <span>Hall Booking — прототип платформы бронирования залов</span>
-          <span>Этап 1 из 11 · каркас и дизайн-система</span>
+          <span>Этап 3 из 11 · вход по телефону</span>
         </div>
       </footer>
 
@@ -87,7 +89,7 @@ function NotFoundPage() {
  *
  * @remarks See {@link http://localhost:3002/docs/contributing#frontend-conventions | Frontend conventions}.
  */
-export const Route = createRootRoute({
+export const Route = createRootRouteWithContext<RouterContext>()({
   component: RootLayout,
   notFoundComponent: NotFoundPage,
 });

@@ -159,3 +159,40 @@
 - **Где отражено:** `ROADMAP.md` (этап 2 отмечен завершённым), `packages/contracts`, `apps/api`,
   `apps/docs`, `AGENTS.md`, `TIME_LOG.md`, `AI_USAGE.md`, коммит
   `feat(stage-2): domain model, contracts and API foundation` (`3bf9cdb`).
+
+### 9. Ответы на вопросы по этапу 3 и его реализация (26.12.2026, 09:33–09:46 UTC)
+
+- **Правка пользователя:** «Задавай вопросы и переходи к след этапу». Ответы на вопросы:
+  - JWT-сессии — **`@nestjs/jwt` 12.0.6** (jsonwebtoken 9), HS256, payload `{ sub, phone }`, срок 30 дней;
+  - guard'ы — **глобальный `AuthGuard` через `APP_GUARD`** + декоратор `@Public()` для открытых маршрутов
+    (`GET /api/health`, `otp/request`, `otp/verify`, `logout`); `BusinessMemberGuard` — явно на маршрутах с
+    `:businessId` (подключается в этапе 4);
+  - телефон — **нормализуется на сервере**: `normalizePhoneInput` и `phoneInputSchema` в
+    `@booking/contracts` (используются в `requestOtpSchema`/`verifyOtpSchema`); в сущностях остаётся
+    строгий `phoneSchema`;
+  - после входа — **безопасный `redirect` из query приоритетнее для всех**, иначе членства → `/admin`,
+    нет → `/onboarding`.
+- **Что сделано:**
+  - backend: OTP-домен (`apps/api/src/modules/auth/domain/otp.ts`: `salt:sha256` + `timingSafeEqual`,
+    TTL 5 мин, cooldown 60 с, 5 попыток, одноразовое потребление challenge), `OtpRepository`,
+    `UsersRepository` (`findOrCreateByPhone`), `SessionService` (`@nestjs/jwt`, cookie `session`:
+    `HttpOnly`, `SameSite=Lax`, `Max-Age=2592000`, `Secure` по `COOKIE_SECURE`/`NODE_ENV`),
+    `AuthService`, `AuthController` (`POST /api/auth/otp/request`, `/otp/verify`, `/logout`,
+    `GET /api/auth/me`), `AuthGuard` (`APP_GUARD`) + `@Public()`, `BusinessMemberGuard`, `@CurrentUser()`,
+    `parseCookieHeader`, env `SESSION_SECRET` (≥32 символов) и `COOKIE_SECURE`, `@Public()` на health;
+  - frontend: `apiFetch`/`ApiRequestError`, `features/auth/*` (`session.ts` — `sessionQueryOptions`,
+    `useSession`, `useRequestOtp`, `useVerifyOtp`, `useLogout`; маска телефона; `resolvePostLoginPath` /
+    `isSafeRedirectPath`; русские сообщения ошибок; `UserMenu`), `OtpInput` на UI SDK OTP Input (+ демо на
+    `/ui-kit`), `ShellLayout`, маршруты `/login`, `/admin` (+ индекс), `/account` (+ индекс),
+    `/onboarding`, `beforeLoad`-guard'ы, `RouterContext` с общим `appQueryClient`;
+  - тесты: 30 новых (итого 60 в API) + 18 в contracts: OTP-домен, cookie, guard'ы, HTTP-поток
+    `auth.controller.spec.ts` (Nest testing + supertest), нормализация телефона;
+  - документация: полная страница `features/auth` (поток, `#phone`, `#limits`, `#errors`, `#session`,
+    `#guards`, `#public-routes`, `#frontend`), обновления `api-reference`, `getting-started`,
+    `contributing`, `index`, `AGENTS.md`;
+  - проверки: lint/typecheck/test/build, Docker Compose (curl-поток с cookie, OpenAPI с `/api/auth/*`),
+    браузерный вход через headless Chrome + CDP (гость → `/login?redirect=/admin`, новый номер →
+    `/onboarding`, владелец из seed → `/admin` с «Demo Studio», выход → `/login`).
+- **Где отражено:** `ROADMAP.md` (этап 3 отмечен завершённым), `packages/contracts`, `apps/api`,
+  `apps/web`, `apps/docs`, `AGENTS.md`, `TIME_LOG.md`, `AI_USAGE.md`, коммит
+  `feat(stage-3): phone OTP auth, sessions and login UI` (`4047db3`).

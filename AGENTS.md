@@ -85,7 +85,9 @@
   только там, где лишние поля должны отклоняться явно; для `@Param`/`@Query` — `z.coerce.*`;
 - API-соглашения (валидация `StandardSchemaValidationPipe`, конверт ошибок `{ code, message, details?, requestId }`,
   `DomainError` + `HTTP_STATUS_BY_ERROR_CODE`, `X-Request-Id`, OpenAPI `/api/docs` и `/api/openapi.json` вне
-  production, tenant-scope, время через Luxon) — см. `/docs/api-reference` и `/docs/contributing#api-conventions`;
+  production, tenant-scope, время через Luxon, доступ: глобальный `AuthGuard` + `@Public()` для открытых
+  маршрутов, `@CurrentUser()`, `@UseGuards(AuthGuard, BusinessMemberGuard)` для `:businessId`) — см. `/docs/api-reference`,
+  `/docs/contributing#api-conventions` и `/docs/features/auth#guards`;
 - опирайтесь на актуальную документацию, а не на память: перед выбором API сверяйтесь с официальными
   доками и установленными пакетами (`node_modules/**/docs`, `.d.ts`) — NestJS (включая
   StandardSchemaValidationPipe и Swagger 12), TanStack Router/Query, UI SDK (`docs/llms.txt`

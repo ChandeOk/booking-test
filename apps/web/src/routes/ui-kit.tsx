@@ -20,6 +20,9 @@ import {
   FieldDescription,
   FieldLabel,
   Input,
+  OtpInput,
+  OtpInputGroup,
+  OtpInputSlot,
   Popover,
   PopoverClose,
   PopoverContent,
@@ -50,6 +53,7 @@ const hallOptions = [
 
 function UiKitPage() {
   const [confirmedActionCount, setConfirmedActionCount] = useState(0);
+  const [demoOtpCode, setDemoOtpCode] = useState('');
 
   return (
     <div className="flex flex-col gap-xl">
@@ -85,6 +89,30 @@ function UiKitPage() {
             <Input placeholder="Например, Зал «А»" />
             <FieldDescription>Отображается в календаре и на публичной странице.</FieldDescription>
           </Field>
+        </div>
+      </section>
+
+      <section className="rounded-card border border-border bg-card p-lg shadow-sm">
+        <h2 className="text-lg font-semibold text-foreground">Код подтверждения (OTP)</h2>
+        <p className="mt-sm text-sm text-muted-foreground">
+          Ввод 4-значного кода на UI SDK OTP Input: слоты, вставка и автозаполнение кода. Введено:{' '}
+          <span className="font-semibold text-foreground">{demoOtpCode || '—'}</span>
+        </p>
+        <div className="mt-md">
+          <OtpInput
+            value={demoOtpCode}
+            onValueChange={(nextCode) => setDemoOtpCode(nextCode)}
+            maxLength={4}
+            pattern="digits"
+            aria-label="Демонстрационный код из 4 цифр"
+          >
+            <OtpInputGroup>
+              <OtpInputSlot index={0} />
+              <OtpInputSlot index={1} />
+              <OtpInputSlot index={2} />
+              <OtpInputSlot index={3} />
+            </OtpInputGroup>
+          </OtpInput>
         </div>
       </section>
 

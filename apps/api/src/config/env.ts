@@ -20,6 +20,11 @@ export const envSchema = z.object({
     .enum(['true', 'false'])
     .transform((flagValue) => flagValue === 'true')
     .optional(),
+  SESSION_SECRET: z.string().min(32).default('dev-only-session-secret-change-me-0001'),
+  COOKIE_SECURE: z
+    .enum(['true', 'false'])
+    .transform((flagValue) => flagValue === 'true')
+    .optional(),
 });
 
 /**

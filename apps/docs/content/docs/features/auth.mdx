@@ -1,22 +1,243 @@
 ---
 title: Авторизация по телефону (OTP)
-description: Поток входа по телефону с тестовым кодом 0000, cookie-сессии и guards (этап 3)
+description: Вход по номеру телефона с тестовым кодом 0000, JWT-cookie-сессия на 30 дней, guards и frontend-поток входа
 ---
 
-Раздел будет наполнен в **этапе 3**. Контракты уже зафиксированы в `packages/contracts/src/auth.ts`
-(`requestOtpSchema`, `requestOtpResponseSchema`, `verifyOtpSchema`, `authUserSchema`,
-`authSessionSchema`), таблицы — `users` и `otp_challenges`.
+Единый вход для администраторов бизнеса и клиентов: пользователь вводит российский номер телефона,
+получает код подтверждения (в прототипе — всегда `0000`), после проверки получает httpOnly-cookie
+`session` с JWT на 30 дней. Реализовано в этапе 3.
 
-Планируемое поведение:
+- Контракты: `packages/contracts/src/auth.ts`, `common.ts` (`normalizePhoneInput`, `phoneInputSchema`,
+  `phoneSchema`), `errors.ts`.
+- Таблицы: `users`, `otp_challenges` (созданы миграцией `0001_core_schema.sql` этапа 2).
+- Код API: `apps/api/src/modules/auth/*`.
+- Код web: `apps/web/src/features/auth/*`, `apps/web/src/routes/login.tsx`, `admin.tsx`, `account.tsx`,
+  `onboarding.tsx`.
 
-- `POST /api/auth/otp/request` — нормализация телефона `+7XXXXXXXXXX`, создание challenge с кодом
-  `0000` (из `TEST_OTP_CODE`), TTL 5 минут, cooldown 60 секунд, лимит попыток 5;
-- `POST /api/auth/otp/verify` — проверка кода (constant-time), срока, попыток и одноразовости;
-  сессия в httpOnly cookie `session` (SameSite=Lax, Secure в production, 30 дней);
-- `POST /api/auth/logout`, `GET /api/auth/me` (пользователь и членства в бизнесах);
-- guards `AuthGuard` (сессия → `request.actor`) и `BusinessMemberGuard` (членство через
-  `BusinessesRepository.isMember` → `request.tenantScope` или `404 BUSINESS_NOT_FOUND`);
-- коды ошибок: `OTP_INVALID_CODE`, `OTP_EXPIRED`, `OTP_TOO_MANY_ATTEMPTS`, `OTP_RESEND_COOLDOWN`,
-  `UNAUTHORIZED`, `FORBIDDEN`.
+## Поток входа [#flow]
 
-Общие правила валидации и ошибок — в [справочнике API](/docs/api-reference#errors).
+```mermaid
+sequenceDiagram
+  participant U as Браузер (web)
+  participant API as NestJS API (/api/auth)
+  participant DB as PostgreSQL
+
+  U->>API: POST /api/auth/otp/request { phone }
+  API->>API: нормализация телефона (phoneInputSchema)
+  API->>DB: SELECT последний otp_challenge по телефону
+  alt cooldown 60 с не прошёл
+    API-->>U: 429 OTP_RESEND_COOLDOWN { details.retryAfterSeconds }
+  else можно запросить
+    API->>DB: INSERT otp_challenges (code_hash, expires_at = now + 5 мин)
+    API-->>U: 200 { expiresAt, resendAfterSeconds: 60 }
+  end
+
+  U->>API: POST /api/auth/otp/verify { phone, code: "0000" }
+  API->>DB: SELECT последний otp_challenge
+  API->>API: decideOtpVerification (срок, попытки, одноразовость, код)
+  alt код неверный
+    API->>DB: UPDATE attempts = attempts + 1
+    API-->>U: 400 OTP_INVALID_CODE
+  else код верный
+    API->>DB: UPDATE consumed_at = now WHERE consumed_at IS NULL (атомарно)
+    API->>DB: UPSERT users по телефону; SELECT членства в business_members
+    API-->>U: 200 { user, memberships } + Set-Cookie: session=<JWT>; HttpOnly; SameSite=Lax; Max-Age=2592000
+  end
+
+  U->>API: GET /api/auth/me (Cookie: session=<JWT>)
+  API->>API: глобальный AuthGuard: проверка JWT → request.actor
+  API->>DB: SELECT пользователя и его членства
+  API-->>U: 200 { user, memberships } (без cookie — 401 UNAUTHORIZED)
+
+  U->>API: POST /api/auth/logout
+  API-->>U: 204 No Content + Set-Cookie: session= (очистка)
+```
+
+Эндпоинты (`apps/api/src/modules/auth/auth.controller.ts`):
+
+| Метод и путь | Доступ | Успех | Описание |
+| --- | --- | --- | --- |
+| `POST /api/auth/otp/request` | публичный | `200` | создаёт challenge с кодом `TEST_OTP_CODE` (по умолчанию `0000`), возвращает `{ expiresAt, resendAfterSeconds }` (`requestOtpResponseSchema`) |
+| `POST /api/auth/otp/verify` | публичный | `200` | проверяет код (`verifyOtpSchema`), создаёт пользователя при первом входе, ставит cookie `session`, возвращает `authSessionSchema` `{ user, memberships }` |
+| `POST /api/auth/logout` | публичный | `204` | очищает cookie `session`; идемпотентен |
+| `GET /api/auth/me` | требуется cookie | `200` | текущий пользователь и членства в бизнесах (`authSessionSchema`) |
+
+Вход в API описан в [Swagger UI](/docs/api-reference#openapi) (`/api/docs`).
+
+## Нормализация телефона [#phone]
+
+- `normalizePhoneInput(rawPhone)` (`@booking/contracts`) — чистая функция: принимает
+  `+7 900 000-00-01`, `8 (900) 000-00-01`, `79000000001`, `9000000001` и возвращает `+79000000001`
+  (или `null`, если это не российский номер).
+- `phoneInputSchema` — Zod-схема для полей ввода: применяет `normalizePhoneInput` и добавляет issue
+  при невалидном значении. Используется в `requestOtpSchema` и `verifyOtpSchema`, поэтому API
+  принимает «сырой» ввод и сам нормализует его.
+- `phoneSchema` — строгий `+7XXXXXXXXXX` для хранения и ответов (`authUserSchema.phone`).
+- На фронтенде поле телефона маскируется `formatRussianPhoneInput` (`+7 (900) 000-00-00`), а перед
+  отправкой значение всё равно проверяется общей `normalizePhoneInput`.
+
+## Тестовый код, лимиты и cooldown [#limits]
+
+Доменные константы и pure-функции — `apps/api/src/modules/auth/domain/otp.ts`:
+
+| Параметр | Значение | Константа |
+| --- | --- | --- |
+| Тестовый код | `0000` (из `TEST_OTP_CODE`; в production-режиме реальный SMS-провайдер не подключён) | `TEST_OTP_CODE` |
+| Время жизни кода (TTL) | 5 минут (300 секунд) | `OTP_TTL_SECONDS` |
+| Cooldown повторного запроса | 60 секунд на тот же телефон | `OTP_RESEND_COOLDOWN_SECONDS` |
+| Максимум попыток ввода | 5 (после — `429 OTP_TOO_MANY_ATTEMPTS`) | `OTP_MAX_ATTEMPTS` |
+
+Правила:
+
+- хранится только хеш кода `salt:sha256(salt + ":" + code)` (`createOtpCodeHash`), сравнение —
+  `verifyOtpCodeHash` через `timingSafeEqual` (constant-time);
+- проверяется только **последний** challenge по телефону; новый запрос создаёт новый challenge
+  (старые коды перестают действовать);
+- `decideOtpVerification(challenge, code, now)` возвращает решение в порядке приоритета:
+  `not_found` → `already_used` → `too_many_attempts` → `expired` → `code_mismatch` → `verified`;
+- неверный код увеличивает `attempts` атомарным `UPDATE attempts = attempts + 1`;
+- успешная проверка атомарно «потребляет» challenge (`UPDATE ... SET consumed_at = now WHERE
+  consumed_at IS NULL`), поэтому повторно тот же код не принимается даже при параллельных запросах;
+- при первом успешном входе создаётся строка `users` (`INSERT ... ON CONFLICT (phone) DO NOTHING`);
+  телефон — единый аккаунт для всех компаний и ролей (членство в бизнесах определяет
+  `business_members`).
+
+## Ошибки [#errors]
+
+| Код | HTTP | Когда |
+| --- | --- | --- |
+| `OTP_INVALID_CODE` | 400 | неверный код, код не запрашивался или уже использован |
+| `OTP_EXPIRED` | 400 | срок действия кода (5 минут) истёк |
+| `OTP_TOO_MANY_ATTEMPTS` | 429 | исчерпаны 5 попыток ввода по challenge |
+| `OTP_RESEND_COOLDOWN` | 429 | повторный запрос кода раньше 60 секунд; `details: { retryAfterSeconds }` |
+| `VALIDATION_FAILED` | 400 | невалидное тело запроса (например, номер не распознан); `details: [{ path, message }]` |
+| `UNAUTHORIZED` | 401 | нет cookie `session`, подпись/срок JWT недействительны, пользователь из токена не найден |
+| `FORBIDDEN` | 403 | зарезервирован для проверок прав (например, попытка действия, недоступного роли) |
+
+Формат ответа — единый конверт `{ code, message, details?, requestId }` (см.
+[справочник API](/docs/api-reference#errors)). На фронтенде коды переводятся в русские сообщения
+функцией `getAuthErrorMessage` (`apps/web/src/features/auth/auth-error-messages.ts`).
+
+## Сессия и cookie [#session]
+
+- **JWT (HS256)** через `@nestjs/jwt` 12.0.6 (`SessionService`, `apps/api/src/modules/auth/session.service.ts`);
+  payload: `{ sub: userId, phone }`, срок жизни — 30 дней (`SESSION_TTL_DAYS`, `expiresIn: '30d'`).
+- **Cookie `session`** (`SESSION_COOKIE_NAME`): `HttpOnly`, `SameSite=Lax`, `Path=/`,
+  `Max-Age=2592000` (30 дней). Флаг `Secure` включается, если `COOKIE_SECURE=true` или
+  `COOKIE_SECURE` не задан и `NODE_ENV=production`; в Docker Compose локальный прототип работает по
+  HTTP, поэтому там `COOKIE_SECURE=false`.
+- **`SESSION_SECRET`** — секрет подписи JWT, не короче 32 символов (Zod-валидация env). В прототипе
+  есть dev-значение по умолчанию; в реальном production его обязательно переопределяют — смена
+  секрета инвалидирует все выданные сессии.
+- **Выход** (`POST /api/auth/logout`) очищает cookie; JWT остаётся валидным до `exp`, если его
+  успели скопировать, — это ограничение stateless-сессии (см. ниже).
+- Cookie читается без дополнительных зависимостей: `parseCookieHeader` (`common/http/cookie-header.ts`),
+  устанавливается/очищается через `response.cookie` / `response.clearCookie` Express.
+
+| Переменная | По умолчанию | Назначение |
+| --- | --- | --- |
+| `SESSION_SECRET` | dev-значение (38 символов) | секрет подписи JWT, минимум 32 символа |
+| `COOKIE_SECURE` | не задано → `NODE_ENV === 'production'` | флаг `Secure` у cookie `session`; в Docker Compose задано `false` |
+| `TEST_OTP_CODE` | `0000` | тестовый код подтверждения (4 цифры) |
+
+## Guards, роли и публичные маршруты [#guards]
+
+**`AuthGuard`** (`modules/auth/guards/auth.guard.ts`) зарегистрирован **глобально** через `APP_GUARD` в
+`AuthModule`: каждый маршрут API по умолчанию требует валидную сессию. Открытые маршруты помечаются
+декоратором `@Public()` (`modules/auth/decorators/public.decorator.ts`, метаданные `auth:isPublic`).
+
+- `AuthGuard` берёт JWT из cookie `session` (`SessionService.extractSessionToken`), проверяет его
+  (`verifySessionToken`) и кладёт `{ userId, phone }` в `request.actor`; при отсутствии/невалидности
+  токена — `401 UNAUTHORIZED`.
+- `@CurrentUser()` (`modules/auth/decorators/current-user.decorator.ts`) возвращает `request.actor`
+  в параметр контроллера; без актора — `401 UNAUTHORIZED`.
+- **`BusinessMemberGuard`** (`modules/auth/guards/business-member.guard.ts`) — тенантный guard для
+  маршрутов с `:businessId` (подключается в этапе 4 как `@UseGuards(AuthGuard, BusinessMemberGuard)`):
+  проверяет формат UUID, затем `BusinessesRepository.isMember(businessId, userId)`; при отсутствии
+  членства отвечает `404 BUSINESS_NOT_FOUND` (не раскрывает существование чужого бизнеса) и кладёт
+  `{ businessId, userId }` в `request.tenantScope`.
+
+### Публичные маршруты [#public-routes]
+
+| Маршрут | Почему публичный |
+| --- | --- |
+| `GET /api/health` | проверка состояния сервиса |
+| `POST /api/auth/otp/request` | вход ещё не выполнен |
+| `POST /api/auth/otp/verify` | вход ещё не выполнен |
+| `POST /api/auth/logout` | идемпотентная очистка cookie |
+| `GET /api/docs`, `/api/openapi.json`, `/api/openapi.yaml` (вне production) | документация API (обслуживается Express-слоем Swagger вне Nest-роутера) |
+
+Правило для новых маршрутов: контроллер защищён автоматически; публичный маршрут явно помечается
+`@Public()` с обоснованием в PR/документации. Роли: `owner` и `admin` в `business_members`
+(разграничение прав по ролям добавляется по мере появления операций этапов 4–9).
+
+## Frontend: вход, useSession и guard'ы [#frontend]
+
+Маршруты (`apps/web/src/routes`):
+
+| Маршрут | Guard (`beforeLoad`) | Назначение |
+| --- | --- | --- |
+| `/login` | нет (если сессия уже есть — редирект) | двухшаговая форма: телефон → код |
+| `/admin` и `/admin/` | `ensureQueryData(sessionQueryOptions())`; нет сессии → `/login?redirect=...` | layout админки (шапка с телефоном и «Выйти», навигация-заглушка) и обзор «Ваши бизнесы» |
+| `/account` и `/account/` | то же | layout личного кабинета клиента и заглушка «Мои брони» |
+| `/onboarding` | то же | заглушка онбординга (визард — этап 4) |
+
+Страница `/login` (`apps/web/src/routes/login.tsx`):
+
+- шаг 1 — поле телефона с маской `+7 (900) 000-00-00` (`Input` из `components/ui`), локальная
+  проверка `normalizePhoneInput`, ошибки под полем, отправка с клавиатуры (Enter); запрос
+  `POST /api/auth/otp/request`;
+- шаг 2 — ввод кода на UI SDK OTP Input (`OtpInput`/`OtpInputGroup`/`OtpInputSlot` из
+  `components/ui`), подсказка «тестовый код 0000», таймер повторной отправки (`resendAfterSeconds`
+  → «Отправить снова через N с»), кнопки «Изменить номер» и «Отправить код ещё раз»;
+- ошибки показываются `role="alert"` по-русски; после успешного `verify` сессия кладётся в
+  Query-кэш и выполняется переход.
+
+Куда ведёт после входа (`resolvePostLoginPath`, `features/auth/redirect.ts`):
+
+1. безопасный внутренний `redirect` из query (`isSafeRedirectPath`: начинается с одного `/`, не
+   `//` и не `/\`) — приоритет для всех пользователей;
+2. иначе есть членства в бизнесах → `/admin`;
+3. иначе → `/onboarding`.
+
+Сессия на фронтенде (`apps/web/src/features/auth/session.ts`):
+
+- `sessionQueryOptions()` — `queryOptions` с ключом `['auth', 'session']` и `queryFn`, который
+  вызывает `GET /api/auth/me` и превращает `401` в `null` (гость); `staleTime` 60 секунд;
+- `useSession()` — `useQuery(sessionQueryOptions())` для компонентов;
+- `useRequestOtp()`, `useVerifyOtp()` (в `onSuccess` кладёт сессию в кэш), `useLogout()` (очищает
+  кэш и ставит сессию в `null`);
+- `UserMenu` (`features/auth/user-menu.tsx`) показывает телефон и кнопку «Выйти» → `POST
+  /api/auth/logout` → переход на `/login`;
+- `apiFetch` / `ApiRequestError` (`apps/web/src/lib/api-client.ts`) — общий JSON-клиент: шлёт
+  cookies same-origin, парсит конверт ошибки `{ code, message, details, requestId }`;
+- `RouterContext` (`lib/router-context.ts`) содержит общий `appQueryClient`; `__root.tsx` создан
+  через `createRootRouteWithContext<RouterContext>()`, поэтому `context.queryClient` типизирован в
+  `beforeLoad`.
+
+## Безопасность и ограничения прототипа
+
+- Тестовый код фиксирован (`0000`) и не отправляется по СМС — реальный SMS-провайдер не подключён.
+- Ограничения запросов: cooldown 60 секунд и лимит попыток на challenge; отдельного rate-limit по
+  IP и глобального счётчика запросов на телефон нет.
+- Сессия stateless (JWT): «Выйти» очищает cookie, но не отзывает токен на сервере до истечения
+  `exp`; отзыв всех сессий — сменой `SESSION_SECRET`. Для коммерческой версии: короткие access-токены
+  + refresh/серверные сессии с отзывом, список устройств.
+- `Secure`-cookie в локальном Docker Compose выключен (`COOKIE_SECURE=false`), т. к. прототип
+  работает по HTTP; в реальном production флаг включён по умолчанию.
+- После успешного `verify` пользователь создаётся без имени (`name = null`); профиль и роли
+  редактируются в следующих этапах.
+
+## Тесты
+
+| Файл | Что проверяет |
+| --- | --- |
+| `apps/api/src/modules/auth/domain/otp.spec.ts` | хеширование и constant-time проверка кода, TTL, лимит попыток, cooldown, `retryAfter`, все ветки `decideOtpVerification` |
+| `apps/api/src/modules/auth/guards/auth.guard.spec.ts` | пропуск `@Public()`, `401` без cookie/с невалидным токеном, установка `request.actor` |
+| `apps/api/src/modules/auth/guards/business-member.guard.spec.ts` | `401` без актора, `404 BUSINESS_NOT_FOUND` для невалидного id и чужого бизнеса, установка `request.tenantScope` |
+| `apps/api/src/modules/auth/auth.controller.spec.ts` | HTTP-поток (`@nestjs/testing` + supertest): request → cooldown 429 → неверный код → verify 200 + cookie (`HttpOnly`, `SameSite=Lax`, `Max-Age=2592000`) → `/me` → logout → повторный код; лимит 5 попыток; истёкший код и повторная отправка; членства и повторный вход тем же пользователем; валидация телефона |
+| `apps/api/src/common/http/cookie-header.spec.ts` | парсинг `Cookie`, декодирование, некорректные пары |
+| `packages/contracts/src/contracts.spec.ts` | `normalizePhoneInput`, `phoneInputSchema` в `requestOtpSchema`/`verifyOtpSchema` |
+
+Unit-тесты OTP-логики запускаются командой `pnpm test` (Vitest); Спека `auth.controller.spec.ts` поднимает Nest-приложение
+в памяти с фейковыми репозиториями, без реальной БД.

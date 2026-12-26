@@ -30,17 +30,21 @@ function HomePage() {
     <div className="flex flex-col gap-2xl">
       <section className="rounded-card border border-border bg-card p-lg shadow-sm md:p-3xl">
         <p className="text-sm font-semibold tracking-wide text-primary uppercase">
-          Этап 1 — каркас платформы
+          Этап 3 — вход по телефону
         </p>
         <h1 className="mt-md max-w-3xl text-3xl leading-tight font-bold text-foreground md:text-5xl">
           Онлайн-бронирование и управление арендой залов
         </h1>
         <p className="mt-md max-w-2xl text-base leading-relaxed text-muted-foreground md:text-lg">
           Прототип SaaS-платформы для сервисного бизнеса: единый календарь всех залов, гибкие
-          тарифы, самостоятельное бронирование клиентом, промокоды и двусторонние интеграции.
+          тарифы, самостоятельное бронирование клиентом, промокоды и двусторонние интеграции. Уже
+          работает вход по номеру телефона с тестовым кодом 0000.
         </p>
         <div className="mt-xl flex flex-wrap gap-md">
-          <Link to="/ui-kit" className={buttonClassName()}>
+          <Link to="/login" className={buttonClassName()}>
+            Войти по телефону
+          </Link>
+          <Link to="/ui-kit" className={buttonClassName({ variant: 'secondary' })}>
             Открыть UI-кит
           </Link>
           <a

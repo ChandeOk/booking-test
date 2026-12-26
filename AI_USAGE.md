@@ -127,3 +127,57 @@ repo-скоупинг (реальные guard'ы — в этапе 3); `z.object
 | У заголовка «Контракты (`@booking/contracts`)» не было якоря `#contracts`                                                         | автослаг не совпал с TSDoc-ссылкой                                                                | добавлен явный якорь `[#contracts]`, проверено в собранном HTML                                                                              |
 | `pnpm install` заблокировал build-script `@scarf/scarf`                                                                           | телеметрический скрипт зависимости swagger-ui-dist                                                | скрипт отклонён (`allowBuilds: "@scarf/scarf": false`)                                                                                       |
 | TypeScript: `possibly undefined` в `superRefine` контрактов                                                                       | сужение optional-полей через булеву переменную не срабатывает                                     | проверки переписаны на прямые `!== undefined`                                                                                                |
+
+### Этап 3 «Аутентификация по телефону (OTP `0000`) и сессии» — завершён 26.12.2026
+
+Согласованные с пользователем решения: JWT на `@nestjs/jwt` 12.0.6 (HS256, 30 дней); глобальный
+`AuthGuard` через `APP_GUARD` + декоратор `@Public()` для открытых маршрутов; нормализация телефона на
+сервере (`normalizePhoneInput` / `phoneInputSchema` в контрактах); после входа безопасный `redirect`
+приоритетнее для всех, иначе членства → `/admin`, нет → `/onboarding`.
+
+Что делегировано ИИ:
+
+- контракты: `normalizePhoneInput`, `phoneInputSchema`, `requestOtpSchema`/`verifyOtpSchema` на
+  нормализованном вводе, тип `RequestOtpResponse`, тесты контрактов (18);
+- API: OTP-домен (`domain/otp.ts` — хеш `salt:sha256`, `timingSafeEqual`, TTL, cooldown, попытки,
+  `decideOtpVerification`), репозитории `OtpRepository`/`UsersRepository`, `SessionService`
+  (`@nestjs/jwt`, cookie `session`), `AuthService`, `AuthController` (`/api/auth/otp/request`,
+  `/otp/verify`, `/logout`, `/me`), глобальный `AuthGuard` (`APP_GUARD`) + `@Public()`,
+  `BusinessMemberGuard`, `@CurrentUser()`, `parseCookieHeader`, env `SESSION_SECRET` и `COOKIE_SECURE`,
+  обновление `HealthController` (`@Public()`);
+- web: `apiFetch`/`ApiRequestError`, `features/auth/*` (`session.ts` — `sessionQueryOptions`,
+  `useSession`, `useRequestOtp`, `useVerifyOtp`, `useLogout`; `phone-format.ts`; `redirect.ts`;
+  `auth-error-messages.ts`; `user-menu.tsx`), обёртка `OtpInput` на UI SDK OTP Input, `ShellLayout`,
+  маршруты `/login`, `/admin` (+ `/admin/`), `/account` (+ `/account/`), `/onboarding`, guard'ы
+  `beforeLoad` с `redirect`, `RouterContext` с общим `appQueryClient`, демо OTP на `/ui-kit`;
+- тесты: `otp.spec.ts`, `cookie-header.spec.ts`, `auth.guard.spec.ts`, `business-member.guard.spec.ts`,
+  HTTP-спека `auth.controller.spec.ts` (Nest testing + supertest + фейковые репозитории);
+- документация: полная страница Fumadocs `features/auth` (sequence-диаграмма, лимиты, ошибки, сессия,
+  guards, frontend, ограничения, тесты), обновления `api-reference`, `getting-started` (env),
+  `contributing`, `index`, `AGENTS.md`.
+
+Что проверялось:
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test` (60 API + 18 contracts + 3 mock), `pnpm build` — зелёные;
+- Docker Compose (`api`, `web`, `docs` пересобраны): curl-сценарий `health` → `me` без cookie (401) →
+  `otp/request` с телефоном `8 (900) 000-00-01` (200, нормализован в `+79000000001`) → повторный запрос
+  (429 `OTP_RESEND_COOLDOWN`, `details.retryAfterSeconds: 60`) → неверный код (400 `OTP_INVALID_CODE`)
+  → `verify` с `0000` (200, `Set-Cookie: session=…; Max-Age=2592000; HttpOnly; SameSite=Lax; Path=/`,
+  пользователь «Демо-владелец» с членством «Demo Studio»/`owner` из seed) → `me` с cookie (200) →
+  `logout` (204, cookie очищена) → `me` (401); в `/api/openapi.json` появились пути `/api/auth/*`
+  с Zod-схемами `phone`/`code`;
+- headless Chrome по CDP (реальный браузерный сценарий): `/admin` без сессии → `/login?redirect=%2Fadmin`;
+  вход новым номером `+7 (900) 555-00-01` (маска, OTP Input, код `0000`) → редирект на `/onboarding`;
+  вход сидированным владельцем `+7 (900) 000-00-01` → `/admin` с «Demo Studio» и ролью «Владелец» →
+  «Выйти» → `/login` → повторный заход на `/admin` снова уводит на `/login?redirect=%2Fadmin`;
+  попутно проверено сообщение «Код уже запрошен. Повторите попытку через N с.» при активном cooldown;
+- в собранной документации найдены все якоря `features/auth` (`#flow`, `#phone`, `#limits`, `#errors`,
+  `#session`, `#guards`, `#public-routes`, `#frontend`).
+
+Проблемы, найденные и исправленные в ходе работы:
+
+| Проблема                                                    | Причина                                                                                            | Исправление                                                                                                                                                                                         |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `context.queryClient` в `beforeLoad` типизировался как `{}` | в файловом роутинге контекст роутера не попадает в типы маршрутов без `createRootRouteWithContext` | `__root.tsx` переведён на `createRootRouteWithContext<RouterContext>()`, добавлен `lib/router-context.ts`; `router.tsx` передаёт `context: { queryClient: appQueryClient } satisfies RouterContext` |
+| Тест ожидал длину dev-секрета 37, фактически 38             | ошибка в ожидании теста                                                                            | исправлено ожидание на 38                                                                                                                                                                           |
+| Опечатки в цитатах `DomainError` в `BusinessMemberGuard`    | ручной набор                                                                                       | исправлено, поймано `typecheck`                                                                                                                                                                     |

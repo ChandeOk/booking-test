@@ -32,6 +32,9 @@ services:
       TEST_OTP_CODE: ${TEST_OTP_CODE:-0000}
       # NODE_ENV=production отключает OpenAPI по умолчанию; для локального прототипа включаем явно
       OPENAPI_ENABLED: ${OPENAPI_ENABLED:-true}
+      SESSION_SECRET: ${SESSION_SECRET:-dev-only-session-secret-change-me-0001}
+      # Локальный прототип работает по http://localhost, поэтому cookie без Secure
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
     ports:
       - "${API_PORT:-3000}:3000"
     depends_on:

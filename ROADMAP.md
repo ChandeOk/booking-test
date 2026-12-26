@@ -247,35 +247,35 @@ flowchart LR
 
 **Требования `DESC.md`:** 3.1 (регистрация администратора по телефону, тестовый код `0000`), 3.4 (авторизация клиента по телефону), 4 (безопасность).
 **Зависит от:** этапов 1–2.
-**Результат этапа:** единый вход по телефону (запрос кода → проверка кода `0000` → сессия) для администратора и клиента; защищённые маршруты; UI входа.
+**Результат этапа:** единый вход по телефону (запрос кода → проверка кода `0000` → cookie-сессия) для администратора и клиента; глобальный `AuthGuard` + `@Public()`, `BusinessMemberGuard`, `@CurrentUser()`; страница `/login`, `useSession`, guard'ы `/admin/**`, `/account/**`, `/onboarding`, layout'ы админки и клиента.
 
-- [ ] **Этап 3 завершён**
+- [x] **Этап 3 завершён** (26.12.2026)
 
 ### Backend
 
-- [ ] Миграция таблиц `users` (`phone` unique, `name` nullable) и `otp_challenges` (`phone`, `code_hash`, `expires_at`, `attempts`, `consumed_at`, `created_at`).
-- [ ] `POST /api/auth/otp/request`: нормализация телефона, создание/замена challenge с кодом `0000` (из `TEST_OTP_CODE`, по умолчанию `0000`), TTL 5 минут, cooldown повторной отправки 60 секунд, лимит попыток 5; ответ `{ expiresAt, resendAfterSeconds }`.
-- [ ] `POST /api/auth/otp/verify`: проверка кода (constant-time), срока, попыток, одноразовости; upsert пользователя; сессия — JWT в httpOnly cookie `session` (SameSite=Lax, Secure в production, срок 30 дней); ответ `{ user, memberships }`.
-- [ ] `POST /api/auth/logout`, `GET /api/auth/me` (текущий пользователь и его членства в бизнесах).
-- [ ] Guards: `AuthGuard` (сессия) и `BusinessMemberGuard` (membership для маршрутов `/api/businesses/:businessId/...`, без утечки чужих данных), декоратор `@CurrentUser()`.
-- [ ] Доменные ошибки `OTP_INVALID_CODE`, `OTP_EXPIRED`, `OTP_TOO_MANY_ATTEMPTS`, `OTP_RESEND_COOLDOWN`, `UNAUTHORIZED`, `FORBIDDEN` в контрактах.
-- [ ] Доменные pure-функции OTP (нормализация телефона, проверка кода/срока/попыток, cooldown).
+- [x] Таблицы `users` (`phone` unique, `name` nullable) и `otp_challenges` (`phone`, `code_hash`, `expires_at`, `attempts`, `consumed_at`, `created_at`, индекс `(phone, created_at)`) уже созданы миграцией `0001_core_schema.sql` этапа 2 — дополнительная миграция не потребовалась.
+- [x] `POST /api/auth/otp/request` (публичный, `200`): телефон нормализуется на сервере (`phoneInputSchema` → `normalizePhoneInput`: `8 (900) 000-00-01`, `+7 900 000-00-01`, `79000000001`, 10 цифр → `+7XXXXXXXXXX`); создаётся challenge с кодом из `TEST_OTP_CODE` (по умолчанию `0000`), TTL 5 минут (`OTP_TTL_SECONDS`), cooldown 60 секунд (`OTP_RESEND_COOLDOWN_SECONDS`), лимит попыток 5 (`OTP_MAX_ATTEMPTS`); код хранится хешем `salt:sha256(salt + ":" + code)`; при активном cooldown — `429 OTP_RESEND_COOLDOWN` с `details.retryAfterSeconds`; ответ `{ expiresAt, resendAfterSeconds }` (`requestOtpResponseSchema`).
+- [x] `POST /api/auth/otp/verify` (публичный, `200`): constant-time проверка (`timingSafeEqual`), срока, попыток и одноразовости (атомарный `UPDATE ... SET consumed_at = now WHERE consumed_at IS NULL`), проверяется последний challenge по телефону; upsert пользователя (`INSERT ... ON CONFLICT (phone) DO NOTHING` + select); сессия — JWT HS256 (`@nestjs/jwt` 12.0.6) в httpOnly cookie `session` (`HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age=2592000` = 30 дней; `Secure` по `COOKIE_SECURE` или `NODE_ENV=production`, в Docker Compose `COOKIE_SECURE=false`); секрет `SESSION_SECRET` (≥ 32 символов, dev-значение по умолчанию); ответ `{ user, memberships }` (`authSessionSchema`).
+- [x] `POST /api/auth/logout` (публичный, `204`, очищает cookie) и `GET /api/auth/me` (`200`, требует cookie; пользователь и членства в бизнесах через `BusinessesRepository.listMembershipsForUser`; без сессии — `401 UNAUTHORIZED`).
+- [x] Guards: глобальный `AuthGuard` через `APP_GUARD` в `AuthModule` (все маршруты защищены по умолчанию; открытые помечаются `@Public()` — `GET /api/health`, `otp/request`, `otp/verify`, `logout`; Swagger UI обслуживается Express-слоем вне Nest-роутера); `BusinessMemberGuard` для маршрутов с `:businessId` (проверка UUID + `BusinessesRepository.isMember`, чужой или невалидный id → `404 BUSINESS_NOT_FOUND`, успех → `request.tenantScope = { businessId, userId }`; подключается в этапе 4); декоратор `@CurrentUser()`; в `RequestWithContext` добавлены `actor` и `tenantScope`.
+- [x] Доменные ошибки `OTP_INVALID_CODE`, `OTP_EXPIRED`, `OTP_TOO_MANY_ATTEMPTS`, `OTP_RESEND_COOLDOWN`, `UNAUTHORIZED`, `FORBIDDEN` — в `ERROR_CODES` и `HTTP_STATUS_BY_ERROR_CODE` (400 / 429 / 401 / 403).
+- [x] Доменные pure-функции OTP (`apps/api/src/modules/auth/domain/otp.ts`): `createOtpCodeHash`, `verifyOtpCodeHash`, `calculateOtpExpiresAt`, `isOtpChallengeExpired`, `isOtpCooldownActive`, `getOtpRetryAfterSeconds`, `hasOtpAttemptsLeft`, `decideOtpVerification` (порядок: `not_found` → `already_used` → `too_many_attempts` → `expired` → `code_mismatch` → `verified`); нормализация телефона — `normalizePhoneInput` и `phoneInputSchema` в `@booking/contracts`; парсинг `Cookie` — `parseCookieHeader` (`common/http/cookie-header.ts`).
 
 ### Frontend
 
-- [ ] Страница `/login`: шаг 1 — телефон (маска +7), шаг 2 — код из 4 цифр с подсказкой «тестовый код 0000», ошибки, таймер повторной отправки; после входа: есть членства → `/admin`, нет — `/onboarding` либо `redirect` из query (для клиентских сценариев).
-- [ ] Формы входа собраны на компонентах `components/ui` (UI SDK + Tailwind): поля с маской и ошибками, управление фокусом при переходе между шагами, отправка с клавиатуры.
-- [ ] Хук `useSession` на TanStack Query (`GET /api/auth/me`), `beforeLoad`-guards TanStack Router для `/admin/**` и `/account/**` с редиректом на `/login?redirect=...`, выход из аккаунта в шапке.
-- [ ] Базовые layout'ы админки и клиента (шапка с пользователем, навигация-заглушка), состояния загрузки/ошибок.
+- [x] Страница `/login`: шаг 1 — телефон с маской `+7 (900) 000-00-00` (локальная проверка `normalizePhoneInput`), шаг 2 — код из 4 цифр (UI SDK OTP Input) с подсказкой «тестовый код 0000», русские ошибки по кодам API (`getAuthErrorMessage`), таймер повторной отправки и кнопка «Отправить код ещё раз»; после входа: безопасный внутренний `redirect` приоритетнее для всех, иначе членства → `/admin`, нет → `/onboarding` (`resolvePostLoginPath`, `isSafeRedirectPath`).
+- [x] Формы входа на компонентах `components/ui` (UI SDK + Tailwind): `Field`/`Input` с маской, новые `OtpInput`/`OtpInputGroup`/`OtpInputSlot` (+ демо на `/ui-kit`), pending-состояния, автофокус, отправка с клавиатуры.
+- [x] Хук `useSession` на TanStack Query (`sessionQueryOptions`, ключ `['auth', 'session']`, `401` → `null`), `useRequestOtp`, `useVerifyOtp` (кладёт сессию в кэш), `useLogout` (очищает кэш); `beforeLoad`-guards TanStack Router для `/admin/**`, `/account/**`, `/onboarding` с редиректом на `/login?redirect=...`; `RouterContext` с общим `appQueryClient` (`createRootRouteWithContext`); выход из аккаунта в шапке (`UserMenu`); `apiFetch`/`ApiRequestError`.
+- [x] Базовые layout'ы админки (`/admin`, `/admin/`) и клиента (`/account`, `/account/`) на `ShellLayout`: шапка с телефоном и кнопкой «Выйти», навигация-заглушка с пометками этапов, состояния загрузки/ошибок; `/admin` показывает бизнесы пользователя (владелец из seed видит «Demo Studio», роль «Владелец»), `/onboarding` — заглушка визарда этапа 4.
 
 ### Тесты
 
-- [ ] Unit-тесты OTP-логики (Vitest): истечение срока, лимит попыток, одноразовость, cooldown, нормализация телефона, неверный код.
+- [x] Unit-тесты OTP-логики (`otp.spec.ts`): истечение срока, лимит попыток, одноразовость, cooldown, retry-after, хеширование и constant-time проверка, все ветки `decideOtpVerification`; нормализация телефона и `phoneInputSchema` — в `packages/contracts/src/contracts.spec.ts`; `cookie-header.spec.ts`, `auth.guard.spec.ts`, `business-member.guard.spec.ts`; HTTP-поток `auth.controller.spec.ts` (`@nestjs/testing` + supertest, фейковые репозитории): request → cooldown 429 → неверный код → verify + cookie (`HttpOnly`, `SameSite=Lax`, `Max-Age=2592000`) → `/me` → logout → повторный код; лимит 5 попыток; истёкший код и повторная отправка; членства и повторный вход тем же пользователем; валидация телефона. Итого 30 тестов API + 18 contracts + 3 mock — все зелёные.
 
 ### Документация и TSDoc
 
-- [ ] Fumadocs `features/auth`: поток OTP, тестовый код `0000`, cookie-сессии, роли, guards, лимиты, коды ошибок, диаграмма последовательности.
-- [ ] TSDoc с `{@link http://localhost:3002/docs/features/auth}` у функций/сервисов OTP, guard'ов и хука `useSession`.
+- [x] Fumadocs `features/auth`: поток входа (sequence-диаграмма), эндпоинты, нормализация телефона (`#phone`), тестовый код и лимиты (`#limits`), ошибки (`#errors`), cookie-сессия (`#session`), guards и публичные маршруты (`#guards`, `#public-routes`), frontend (`#frontend`), ограничения безопасности, тесты; обновлены `api-reference` (авторизация — реализовано), `getting-started` (env: `SESSION_SECRET`, `COOKIE_SECURE`), `contributing`, `index`.
+- [x] TSDoc с `{@link http://localhost:3002/docs/features/auth...}` у доменных функций OTP, `AuthService`, `SessionService`, guard'ов, декораторов, контроллера, `normalizePhoneInput`/`phoneInputSchema`, `apiFetch` и frontend-хуков/хелперов; якоря проверены в собранной документации.
 
 ---
 

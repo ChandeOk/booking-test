@@ -20,3 +20,10 @@ export function createAppQueryClient(): QueryClient {
     },
   });
 }
+
+/**
+ * Single QueryClient instance shared by React components and TanStack Router `beforeLoad` guards.
+ *
+ * @remarks See {@link http://localhost:3002/docs/features/auth#frontend | Auth frontend}.
+ */
+export const appQueryClient = createAppQueryClient();

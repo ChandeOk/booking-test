@@ -3,8 +3,8 @@ title: Справочник API
 description: Базовый URL, формат ошибок и валидации, request id, OpenAPI и черновой перечень эндпоинтов по модулям
 ---
 
-Черновик справочника API этапа 2: единые соглашения зафиксированы и уже работают в коде, перечень
-эндпоинтов по модулям дополняется по мере реализации этапов 3–9. Актуальная схема запросов и
+Справочник обновляется по мере реализации этапов. Единые соглашения (ошибки, валидация, request id, OpenAPI)
+работают для всех маршрутов; из эндпоинтов реализованы системные и авторизация (этап 3), остальные — план этапов 4–9. Актуальная схема запросов и
 ответов доступна в OpenAPI (см. ниже), а типы — в `packages/contracts`.
 
 - **Базовый URL:** `http://localhost:3000/api` (в production — same-origin `/api` через nginx).
@@ -140,14 +140,16 @@ findBooking(
 | `GET /health` | 1 | `200 { status: "ok", database: "up", timestamp }` или `503` при недоступной БД |
 | `GET /docs`, `GET /openapi.json`, `GET /openapi.yaml` | 2 | Swagger UI и документ OpenAPI (вне production) |
 
-### Авторизация (этап 3)
+### Авторизация (этап 3 — реализовано)
 
-| Метод и путь | Описание |
-| --- | --- |
-| `POST /auth/otp/request` | запрос кода по телефону (`requestOtpSchema`); тестовый код `0000`, TTL, cooldown |
-| `POST /auth/otp/verify` | проверка кода (`verifyOtpSchema`), установка cookie-сессии, ответ `authSessionSchema` |
-| `POST /auth/logout` | завершение сессии |
-| `GET /auth/me` | текущий пользователь и его членства (`authSessionSchema`) |
+| Метод и путь | Успех | Доступ | Описание |
+| --- | --- | --- | --- |
+| `POST /auth/otp/request` | `200` | публичный | запрос кода по телефону (`requestOtpSchema`, телефон нормализуется); тестовый код `0000`, TTL 5 минут, cooldown 60 секунд → `requestOtpResponseSchema`; при cooldown — `429 OTP_RESEND_COOLDOWN` |
+| `POST /auth/otp/verify` | `200` | публичный | проверка кода (`verifyOtpSchema`), установка cookie `session` (JWT, httpOnly, SameSite=Lax, 30 дней), ответ `authSessionSchema` `{ user, memberships }`; ошибки `OTP_INVALID_CODE`, `OTP_EXPIRED`, `OTP_TOO_MANY_ATTEMPTS` |
+| `POST /auth/logout` | `204` | публичный | очищает cookie `session` (идемпотентно) |
+| `GET /auth/me` | `200` | cookie `session` | текущий пользователь и его членства (`authSessionSchema`); без сессии — `401 UNAUTHORIZED` |
+
+Поток, лимиты и guard'ы описаны на странице [Авторизация по телефону](/docs/features/auth).
 
 ### Бизнес, залы, расписание (этап 4)
 

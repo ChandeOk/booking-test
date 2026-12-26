@@ -80,6 +80,8 @@ Docker Compose использует `${VAR:-default}` и передаёт пер
 | `WEB_ORIGIN` | `http://localhost:3001` | разрешённый origin для CORS API |
 | `TEST_OTP_CODE` | `0000` | тестовый OTP-код (используется с этапа 3) |
 | `OPENAPI_ENABLED` | `true` в примере и compose | публикация OpenAPI (`/api/docs`, `/api/openapi.json`, `/api/openapi.yaml`); по умолчанию выключено при `NODE_ENV=production` |
+| `SESSION_SECRET` | dev-значение (38 символов) | секрет подписи JWT-сессии (HS256), минимум 32 символа; в production обязательно переопределить |
+| `COOKIE_SECURE` | не задано → `NODE_ENV === 'production'` | флаг `Secure` у cookie `session`; в Docker Compose задано `false` (локальный HTTP) |
 | `API_BASE_URL` | `http://localhost:3000` | адрес API для mock-external (в Compose — `http://api:3000`) |
 | `VITE_API_URL` | пусто | origin API для web, если он не совпадает с origin web |
 | `VITE_API_PROXY_TARGET` | `http://localhost:3000` | цель прокси `/api` в dev-сервере Vite |
