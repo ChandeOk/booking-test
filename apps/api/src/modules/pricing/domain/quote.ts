@@ -1,28 +1,16 @@
-import {
-  MAX_BOOKING_DURATION_MINUTES,
-  MIN_BOOKING_DURATION_MINUTES,
-  type QuoteSegment,
-} from '@booking/contracts';
+import type { QuoteSegment } from '@booking/contracts';
 import { DateTime } from 'luxon';
 import { DomainError } from '../../../common/errors/domain-error';
 import { businessTimeToUtc, toBusinessDateTime } from '../../../common/time/time';
+import { type BookingInterval, validateBookingInterval } from '../../bookings/domain/interval';
 import type { PricingRuleShape } from './rules';
+
+export { validateBookingInterval as validateQuoteInterval };
 
 const MILLISECONDS_PER_MINUTE = 60_000;
 const MINUTES_PER_HOUR = 60;
 const MINUTES_PER_DAY = 1440;
 const MAX_DAYS_A_BOOKING_MAY_SPAN = 370;
-
-/**
- * Validated booking interval passed to the pricing engine.
- *
- * @remarks See {@link http://localhost:3002/docs/features/pricing#algorithm | Pricing algorithm}.
- */
-export interface QuoteInterval {
-  readonly startsAt: Date;
-  readonly endsAt: Date;
-  readonly totalMinutes: number;
-}
 
 /**
  * Input of {@link calculateQuote}.
@@ -54,44 +42,6 @@ interface SegmentAccumulator {
   readonly pricingRule: PricingRuleShape;
   readonly minutes: number;
   readonly numerator: number;
-}
-
-/**
- * Validates the quote interval: whole-minute alignment, positive range and duration limits (30 minutes – 24 hours).
- *
- * @param startsAt - Inclusive start instant.
- * @param endsAt - Exclusive end instant.
- * @returns Validated interval with the total duration in minutes.
- * @throws {DomainError} `INVALID_TIME_RANGE` when the range is empty/inverted or not aligned to whole minutes; `BOOKING_DURATION_OUT_OF_RANGE` when the duration is outside 30–1440 minutes.
- * @remarks Quote endpoints validate duration with the same limits as booking creation; see {@link http://localhost:3002/docs/features/pricing#errors | Pricing errors}.
- */
-export function validateQuoteInterval(startsAt: Date, endsAt: Date): QuoteInterval {
-  const startsAtMs = startsAt.getTime();
-  const endsAtMs = endsAt.getTime();
-  if (!Number.isFinite(startsAtMs) || !Number.isFinite(endsAtMs) || startsAtMs >= endsAtMs) {
-    throw new DomainError('INVALID_TIME_RANGE', 'endsAt must be after startsAt');
-  }
-  if (startsAtMs % MILLISECONDS_PER_MINUTE !== 0 || endsAtMs % MILLISECONDS_PER_MINUTE !== 0) {
-    throw new DomainError(
-      'INVALID_TIME_RANGE',
-      'Booking interval must be aligned to whole minutes',
-    );
-  }
-
-  const totalMinutes = (endsAtMs - startsAtMs) / MILLISECONDS_PER_MINUTE;
-  if (totalMinutes < MIN_BOOKING_DURATION_MINUTES || totalMinutes > MAX_BOOKING_DURATION_MINUTES) {
-    throw new DomainError(
-      'BOOKING_DURATION_OUT_OF_RANGE',
-      `Booking duration must be between ${MIN_BOOKING_DURATION_MINUTES} and ${MAX_BOOKING_DURATION_MINUTES} minutes`,
-      {
-        totalMinutes,
-        minMinutes: MIN_BOOKING_DURATION_MINUTES,
-        maxMinutes: MAX_BOOKING_DURATION_MINUTES,
-      },
-    );
-  }
-
-  return { startsAt, endsAt, totalMinutes };
 }
 
 /**
@@ -142,7 +92,7 @@ function getLocalMinuteOfDay(localDateTime: DateTime): number {
 }
 
 function collectBoundaryInstants(
-  quoteInterval: QuoteInterval,
+  quoteInterval: BookingInterval,
   pricingRules: readonly PricingRuleShape[],
   businessTimeZone: string,
   firstLocalDate: string,
@@ -247,7 +197,7 @@ function selectPricingRule(
  * @remarks Rule choice: specific weekday beats «any day», then larger `durationFromMinutes` wins; the segment window must lie inside `[startsAtMinute, endsAtMinute)`. The exact total is accumulated in kopeck × minute and rounded half-up; each segment is rounded half-up and the kopeck residual is applied from the last segment backwards without making any amount negative. See {@link http://localhost:3002/docs/features/pricing#algorithm | Pricing algorithm}.
  */
 export function calculateQuote(input: QuoteCalculationInput): QuoteCalculation {
-  const quoteInterval = validateQuoteInterval(input.startsAt, input.endsAt);
+  const quoteInterval = validateBookingInterval(input.startsAt, input.endsAt);
   const startLocalDateTime = toBusinessDateTime(quoteInterval.startsAt, input.businessTimeZone);
   const firstLocalDate = startLocalDateTime.toISODate();
   const lastLocalDate = toBusinessDateTime(quoteInterval.endsAt, input.businessTimeZone)

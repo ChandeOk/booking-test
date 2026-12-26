@@ -290,3 +290,51 @@
   «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
   `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-5): pricing rules and quote calculation`
   (`9c90bc2`).
+
+### 12. Ответы на вопросы по этапу 6 и его реализация (26.12.2026, 10:29–10:44 UTC)
+
+- **Правка пользователя:** «Задавай вопросы по след части и реализуй». Ответы на вопросы:
+  - статусы — **только create / перенос / отмена** по ROADMAP; переходы `confirmed → completed |
+    cancelled | no_show` и терминальность реализованы доменными функциями и покрыты unit-тестами,
+    но API и UI этапа 6 не выставляют `completed`/`no_show`;
+  - раскладка календаря — **сначала проверить библиотеки**: UI SDK `Calendar` (месячная сетка) и
+    `Timeline` (лента событий) не подходят; Schedule-X resource view и FullCalendar
+    `resource-timegrid` — платные premium-модули; `react-big-calendar` не поддерживает колонки
+    залов. Подходящей бесплатной библиотеки нет, поэтому выбран **первый вариант своей сетки**:
+    день — колонки активных залов, неделя — 7 колонок дней × подколонки залов на общей оси
+    30 минут с горизонтальным скроллом;
+  - в сетке — **только `confirmed`-брони** (API отдаёт все статусы; отменённая бронь исчезает и
+    слот освобождается);
+  - `promoCode` — **игнорируется до этапа 8** (`discountAmount = 0`, `promoCodeId = null`);
+  - ось времени — **динамический рабочий диапазон** (минимум открытия … максимум закрытия
+    отображаемых залов/дней, округление до 30 минут; fallback `10:00–22:00`).
+- **Что сделано:**
+  - контракты: `bookingsListQuerySchema`/`BookingsListQuery`;
+  - backend: доменные `bookings/domain/*` (`interval.ts` — общий `validateBookingInterval` с
+    алиасом `validateQuoteInterval` в pricing, `status.ts`, `conflicts.ts`, `availability.ts`),
+    `isExclusionViolation`, `BookingsRepository`, `BookingsService`, `BookingsController`
+    (`GET/POST /bookings`, `PATCH /bookings/:bookingId`, `POST /bookings/:bookingId/cancel`,
+    `GET /availability`), `BookingsModule`, экспорт `PricingService`; бронь создаётся/переносится с
+    ценой из quote, `booking_events` пишутся в тех же транзакциях, `bookings_hall_no_overlap`
+    маппится в `409 BOOKING_SLOT_TAKEN`;
+  - frontend: `features/bookings/*` (`queries.ts` с фоновым обновлением и инвалидацией при 409,
+    `booking-error-messages.ts`, `booking-format.ts`, `BookingFormDialog`, `BookingCancelDialog`,
+    `AdminCalendarPage` — день/неделя, навигация, динамическая ось, слоты из availability, блоки
+    confirmed, линия текущего времени, поповер на UI SDK `Popover` с `anchor`, адаптивность),
+    маршрут `/admin/$businessId/calendar` вместо заглушки, `lib/business-time.ts` (Luxon-хелперы),
+    обновлённые тексты онбординга, `/ui-kit` и футер «Этап 6 из 11»;
+  - тесты: 34 новых (21 доменных, 3 репозитория, 7 HTTP, 3 в `postgres-error`/контрактах); итого
+    160 API + 31 contracts + 3 mock;
+  - документация: `features/booking-rules` (модель, лимиты, пересечения, статусы, создание,
+    перенос, отмена, события, доступность, API, ошибки), новая `features/admin-calendar`
+    (выбор подхода и библиотек, навигация, сетка, карточка, диалоги, queries), обновления
+    `api-reference`, `features/index`, `meta.json`, `index`, `contributing`,
+    `architecture/domain-model`, `features/onboarding`, `features/schedule`, `features/pricing`,
+    `features/businesses-and-halls`, `AGENTS.md`;
+  - проверки: lint/typecheck/test/build, Docker Compose (curl-сценарий всех кодов и пересчёта цены,
+    SQL-проверка exclusion-ограничения), headless Chrome + CDP (календарь: слот → бронь → поповер →
+    перенос → 409 → отмена → неделя → мобильная ширина).
+- **Где отражено:** `ROADMAP.md` (этап 6 отмечен завершённым, добавлено уточнение этапа 6 в
+  «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
+  `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-6): admin bookings and calendar`
+  (`0ef7d35`).

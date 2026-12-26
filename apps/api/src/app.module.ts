@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { BookingsModule } from './modules/bookings/bookings.module';
 import { BusinessesModule } from './modules/businesses/businesses.module';
 import { HallsModule } from './modules/halls/halls.module';
 import { PricingModule } from './modules/pricing/pricing.module';
@@ -12,6 +13,14 @@ import { PricingModule } from './modules/pricing/pricing.module';
  * @remarks See {@link http://localhost:3002/docs/architecture/overview | Architecture overview}.
  */
 @Module({
-  imports: [DatabaseModule, HealthModule, AuthModule, BusinessesModule, HallsModule, PricingModule],
+  imports: [
+    DatabaseModule,
+    HealthModule,
+    AuthModule,
+    BusinessesModule,
+    HallsModule,
+    PricingModule,
+    BookingsModule,
+  ],
 })
 export class AppModule {}

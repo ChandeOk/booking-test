@@ -164,6 +164,34 @@ export const bookingEventSchema = z.object({
 export type BookingEvent = z.infer<typeof bookingEventSchema>;
 
 /**
+ * Query parameters of `GET /api/businesses/:businessId/bookings`: range `[from, to)` and optional hall filter.
+ *
+ * @remarks See {@link http://localhost:3002/docs/features/booking-rules#api | Booking API}.
+ */
+export const bookingsListQuerySchema = z
+  .object({
+    from: isoDateTimeSchema,
+    to: isoDateTimeSchema,
+    hallId: uuidSchema.optional(),
+  })
+  .superRefine((bookingsQuery, ctx) => {
+    if (new Date(bookingsQuery.from).getTime() >= new Date(bookingsQuery.to).getTime()) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['to'],
+        message: 'to must be after from',
+      });
+    }
+  });
+
+/**
+ * Query parameters of `GET /api/businesses/:businessId/bookings`.
+ *
+ * @remarks See {@link http://localhost:3002/docs/features/booking-rules#api | Booking API}.
+ */
+export type BookingsListQuery = z.infer<typeof bookingsListQuerySchema>;
+
+/**
  * Query parameters of the availability endpoints.
  *
  * @remarks See {@link http://localhost:3002/docs/features/booking-rules | Booking rules}.

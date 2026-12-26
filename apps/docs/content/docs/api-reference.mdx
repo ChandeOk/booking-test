@@ -4,7 +4,7 @@ description: Базовый URL, формат ошибок и валидации
 ---
 
 Справочник обновляется по мере реализации этапов. Единые соглашения (ошибки, валидация, request id, OpenAPI)
-работают для всех маршрутов; из эндпоинтов реализованы системные, авторизация (этап 3), бизнес/залы/расписание (этап 4) и тарифы/котировка (этап 5), остальные — план этапов 6–9. Актуальная схема запросов и
+работают для всех маршрутов; из эндпоинтов реализованы системные, авторизация (этап 3), бизнес/залы/расписание (этап 4), тарифы/котировка (этап 5) и брони/доступность (этап 6), остальные — план этапов 7–9. Актуальная схема запросов и
 ответов доступна в OpenAPI (см. ниже), а типы — в `packages/contracts`.
 
 - **Базовый URL:** `http://localhost:3000/api` (в production — same-origin `/api` через nginx).
@@ -186,15 +186,20 @@ findBooking(
 `PRICING_RULE_MISSING`. Алгоритм, округление, конфликты и примеры — на странице
 [Тарифная сетка и расчёт стоимости](/docs/features/pricing).
 
-### Брони и календарь администратора (этап 6)
+### Брони и календарь администратора (этап 6 — реализовано) [#bookings]
 
-| Метод и путь | Описание |
-| --- | --- |
-| `GET /businesses/:businessId/bookings?from=&to=&hallId=` | брони всех залов за диапазон |
-| `POST /businesses/:businessId/bookings` | создать бронь (`createAdminBookingSchema`) |
-| `PATCH /businesses/:businessId/bookings/:bookingId` | перенести бронь (`rescheduleBookingSchema`) |
-| `POST /businesses/:businessId/bookings/:bookingId/cancel` | отменить бронь (`cancelBookingSchema`) |
-| `GET /businesses/:businessId/availability?from=&to=&hallId=` | свободные и занятые интервалы (`availabilityQuerySchema` → `availabilityResponseSchema`) |
+| Метод и путь | Успех | Доступ | Описание |
+| --- | --- | --- | --- |
+| `GET /businesses/:businessId/bookings?from=&to=&hallId=` | `200` | участник | брони всех статусов, пересекающие `[from, to)` (`bookingsListQuerySchema`); `hallId` опционален |
+| `POST /businesses/:businessId/bookings` | `201` | участник | создать подтверждённую бронь (`createAdminBookingSchema`), цена из расчётного модуля; `409 BOOKING_SLOT_TAKEN` |
+| `PATCH /businesses/:businessId/bookings/:bookingId` | `200` | участник | перенести `confirmed`-бронь (`rescheduleBookingSchema`), пересчёт цены; `409 BOOKING_SLOT_TAKEN`, `409 INVALID_STATUS_TRANSITION` |
+| `POST /businesses/:businessId/bookings/:bookingId/cancel` | `200` | участник | отменить `confirmed`-бронь (`cancelBookingSchema`, `{ reason? }`), слот освобождается |
+| `GET /businesses/:businessId/availability?from=&to=&hallId=` | `200` | участник | свободные интервалы по активным залам (`availabilityQuerySchema` → `availabilityResponseSchema`) |
+
+Ошибки: `BOOKING_NOT_FOUND` (404), `BOOKING_SLOT_TAKEN` (409), `INVALID_STATUS_TRANSITION` (409),
+`INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`,
+`PRICING_RULE_MISSING` (422). Правила, статусы, события, доступность — на странице
+[Бронирование и пересечения](/docs/features/booking-rules); UI — [Календарь администратора](/docs/features/admin-calendar).
 
 ### Клиентская часть (этап 7)
 

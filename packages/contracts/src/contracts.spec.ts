@@ -3,6 +3,7 @@ import {
   apiErrorSchema,
   bookingSchema,
   bookingStatusSchema,
+  bookingsListQuerySchema,
   businessSlugSchema,
   createAdminBookingSchema,
   createDefaultHallSchedule,
@@ -387,5 +388,23 @@ describe('pricing rule contract helpers', () => {
       { dayOfWeek: 2, startsAtMinute: 600, endsAtMinute: 1440 },
     ]);
     expect(uncoveredIntervals).toHaveLength(6);
+  });
+});
+
+describe('bookings list query contract', () => {
+  it('accepts a range with an optional hall filter', () => {
+    const withoutHall = bookingsListQuerySchema.safeParse({ from: startsAt, to: endsAt });
+    expect(withoutHall.success).toBe(true);
+    const withHall = bookingsListQuerySchema.safeParse({
+      from: startsAt,
+      to: endsAt,
+      hallId: validUuid,
+    });
+    expect(withHall.success).toBe(true);
+  });
+
+  it('rejects an empty or inverted range', () => {
+    expect(bookingsListQuerySchema.safeParse({ from: startsAt, to: startsAt }).success).toBe(false);
+    expect(bookingsListQuerySchema.safeParse({ from: endsAt, to: startsAt }).success).toBe(false);
   });
 });

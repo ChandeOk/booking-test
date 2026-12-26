@@ -1,28 +1,218 @@
 ---
 title: Бронирование и пересечения
-description: Полуоткрытые интервалы, запрет пересечений одного зала, статусы, перенос и отмена (этап 6)
+description: Полуоткрытые интервалы, запрет пересечений одного зала, статусы, перенос и отмена, доступность слотов (этап 6)
 ---
 
-Раздел будет наполнен в **этапе 6**. Контракты — `packages/contracts/src/booking.ts`
-(`createAdminBookingSchema`, `createPublicBookingSchema`, `rescheduleBookingSchema`,
-`cancelBookingSchema`, `bookingSchema`, `bookingEventSchema`, `availabilityQuerySchema`,
-`availabilityResponseSchema`, `MIN_BOOKING_DURATION_MINUTES`, `MAX_BOOKING_DURATION_MINUTES`),
-таблицы — `bookings`, `booking_events`.
+Этап 6 закрывает требование 3.2 (`DESC.md`) для администратора: единый календарь всех залов,
+создание, перенос и отмена броней без пересечений. Контракты — `packages/contracts/src/booking.ts`,
+таблицы — `bookings` и `booking_events` (созданы миграцией `0001_core_schema.sql`, exclusion-ограничение —
+миграцией `0002_bookings_no_overlap.sql`), доменный модуль — `apps/api/src/modules/bookings/domain/`.
+UI календаря описан на странице [Календарь администратора](/docs/features/admin-calendar).
 
-Правила:
+## Модель брони [#model]
 
-- интервал брони — полуоткрытый `[startsAt, endsAt)`; длительность от 30 минут до 24 часов;
-- только `confirmed`-брони занимают слот; касание границ (`endsAt = startsAt` следующей брони)
-  допустимо; другой зал и `cancelled`/`completed`/`no_show` слот не блокируют;
-- бронь должна входить в рабочие часы зала в таймзоне бизнеса;
-- пересечения запрещены на уровне PostgreSQL: exclusion-ограничение `bookings_hall_no_overlap`
-  (`EXCLUDE USING gist (hall_id WITH =, tstzrange(starts_at, ends_at, '[)') WITH &&)
-  WHERE (status = 'confirmed')`), нарушение маппится в `409 BOOKING_SLOT_TAKEN`;
-- статусы: `confirmed` → `completed` / `cancelled` / `no_show`; `cancelled`, `completed`, `no_show`
-  терминальны; перенос и отмена — только для `confirmed`; отмена клиентом — только до начала брони;
-- перенос (`PATCH .../bookings/:bookingId`) — обновление той же строки с пересчётом стоимости и
-  скидки; отмена (`POST .../cancel`) заполняет `cancelledAt` и освобождает слот;
-- `availableSlots` — чистая функция: рабочее окно минус занятые `confirmed`-брони;
-- каждое изменение пишет `booking_events` в той же транзакции.
+`bookings`: `business_id`, `hall_id`, `client_user_id` (nullable — у админской брони клиент может быть
+не зарегистрирован), `client_name`, `client_phone`, `created_by_user_id` (администратор, создавший
+бронь), `starts_at`, `ends_at` (`timestamptz`, UTC), `status` (`confirmed | completed | cancelled |
+no_show`), `source` (`admin | public | external`), `base_amount`, `discount_amount`, `total_amount`
+(копейки; CHECK `total_amount = base_amount − discount_amount ≥ 0`), `promo_code_id` (nullable),
+`version` (растёт при переносе и отмене), `cancelled_at`, `created_at`, `updated_at`. Индексы:
+`(hall_id, starts_at)`, `(business_id, starts_at)`, `(client_user_id, starts_at)`.
 
-Календарь администратора — в [Обзоре функциональности](/docs/features).
+Интервал брони — полуоткрытый `[startsAt, endsAt)`: бронь с `endsAt = 11:00` и следующая с
+`startsAt = 11:00` не пересекаются. В БД хранится UTC; расчёт рабочих часов и тарифов идёт в таймзоне
+бизнеса ([ADR-002](/docs/adr/002-time-handling)).
+
+## Ограничения длительности и рабочего времени [#limits]
+
+Общий валидатор `validateBookingInterval(startsAt, endsAt)` (`bookings/domain/interval.ts`) — его же
+переиспользует движок котировки (`validateQuoteInterval` из `pricing/domain/quote.ts` — алиас):
+
+- `startsAt < endsAt` и обе границы кратны целой минуте (`% 60000 === 0`) → иначе
+  `422 INVALID_TIME_RANGE`;
+- длительность от `30` минут до `24` часов (`MIN_BOOKING_DURATION_MINUTES` = 30,
+  `MAX_BOOKING_DURATION_MINUTES` = 1440) → иначе
+  `422 BOOKING_DURATION_OUT_OF_RANGE` (в `details`: `totalMinutes`, `minMinutes`, `maxMinutes`);
+- интервал целиком входит в рабочие часы зала по расписанию в таймзоне бизнеса
+  (`isIntervalWithinWorkingHours` из [расписания](/docs/features/schedule#algorithm)); закрытый день
+  и выход за окно → `422 BOOKING_OUTSIDE_WORKING_HOURS`;
+- каждый сегмент интервала покрыт правилом тарифов (`calculateQuote` из
+  [тарифов](/docs/features/pricing#algorithm)); иначе `422 PRICING_RULE_MISSING`.
+
+Создание, перенос и котировка используют один и тот же `PricingService.quoteForAdmin`: цена и
+проверки одинаковы для предпросмотра и для сохранённой брони.
+
+## Пересечения [#overlaps]
+
+- Пересечение определяет `doBookingIntervalsOverlap(left, right)`:
+  `left.startsAt < right.endsAt && right.startsAt < left.endsAt` — полное, частичное и вложенное
+  пересечения запрещены, касание границ (`end == start`) допустимо.
+- Слот блокируют только брони со статусом **`confirmed`** того же зала: другой зал, а также
+  `cancelled`, `completed` и `no_show` пересечением не являются. `findConflictingBooking` учитывает
+  это и может исключить саму переносимую бронь (`excludeBookingId`).
+- Сервис проверяет пересечения предварительно (`BookingsRepository.findConfirmedOverlapping`) и
+  возвращает `409 BOOKING_SLOT_TAKEN` с `details.conflictingBookingId`.
+- Гонки защищены на уровне PostgreSQL: exclusion-ограничение `bookings_hall_no_overlap`:
+
+  ```sql
+  EXCLUDE USING gist (
+    hall_id WITH =,
+    tstzrange(starts_at, ends_at, '[)') WITH &&
+  ) WHERE (status = 'confirmed')
+  ```
+
+  Нарушение (`23P01`, ограничение `bookings_hall_no_overlap`) маппится `isExclusionViolation` в
+  `409 BOOKING_SLOT_TAKEN` при создании и при переносе; при переносе строка брони обновляется на месте,
+  поэтому собственный прежний слот не конфликтует.
+- Отмена переводит бронь в `cancelled`, и слот сразу становится свободным для новых броней.
+
+## Статусная модель [#statuses]
+
+`bookings/domain/status.ts`:
+
+| Из | Допустимые переходы |
+| --- | --- |
+| `confirmed` | `completed`, `cancelled`, `no_show` |
+| `completed`, `cancelled`, `no_show` | нет (терминальные) |
+
+- `isBookingStatusTransitionAllowed(from, to)`, `getAllowedBookingStatusTransitions(status)`,
+  `isTerminalBookingStatus(status)`, `assertBookingStatusTransition(from, to)` (бросает
+  `409 INVALID_STATUS_TRANSITION`), `assertBookingIsConfirmed(status, action)`.
+- Перенос и отмена доступны **только для `confirmed`**: для терминальной брони API отвечает
+  `409 INVALID_STATUS_TRANSITION`.
+- В этапе 6 админский API умеет создавать, переносить и отменять бронь; переходы в `completed` и
+  `no_show` реализованы в доменной модели и покрыты тестами, но отдельного эндпоинта пока нет
+  (backend-опции этапа 10 / backlog). `cancelled` выставляется отменой.
+
+## Создание брони [#create]
+
+`POST /api/businesses/:businessId/bookings` (`createAdminBookingSchema`: `{ hallId, startsAt, endsAt,
+clientName, clientPhone, promoCode? }`):
+
+1. `PricingService.quoteForAdmin` проверяет зал (в пределах тенанта), интервал, длительность, рабочие
+   часы, покрытие тарифами и считает `baseAmount`/`totalAmount` (округление half-up, см.
+   [тарифы](/docs/features/pricing#rounding)).
+2. Предпроверка пересечений по залу; конфликт → `409 BOOKING_SLOT_TAKEN`.
+3. `BookingsRepository.createWithEvent` в одной транзакции вставляет бронь (`status: 'confirmed'`,
+   `source: 'admin'`, `clientUserId: null`, `createdByUserId` — текущий администратор, `version: 1`,
+   `discountAmount: 0`, `promoCodeId: null`) и событие `created`.
+4. `clientPhone` в контракте — строгий `+7XXXXXXXXXX` (`phoneSchema`); UI нормализует ввод
+   (`normalizePhoneInput`), API с неформатированным телефоном отвечает `400 VALIDATION_FAILED`.
+   `clientName` обрезается схемой (1–120 символов).
+5. `promoCode` в схеме есть, но **игнорируется до этапа 8**: `discountAmount = 0`,
+   `promoCodeId = null`, `totalAmount = baseAmount`.
+
+Ответ — `201 Created` с сущностью `bookingSchema`. Админ может создать бронь и для неактивного зала
+своего бизнеса (календарь показывает только активные залы, публичное бронирование — этап 7).
+
+## Перенос [#reschedule]
+
+`PATCH /api/businesses/:businessId/bookings/:bookingId` (`rescheduleBookingSchema`: `{ startsAt,
+endsAt }`):
+
+- бронь должна существовать в тенанте (`404 BOOKING_NOT_FOUND`) и быть `confirmed` (иначе
+  `409 INVALID_STATUS_TRANSITION`); зал и клиент не меняются;
+- новый интервал проходит те же проверки длительности/рабочих часов/тарифов через
+  `quoteForAdmin`, цена пересчитывается и сохраняется (`baseAmount`, `discountAmount = 0`,
+  `totalAmount`);
+- пересечения проверяются без учёта самой брони (`excludeBookingId = booking.id`), поэтому сдвиг на
+  30 минут поверх собственного прежнего слота допустим; пересечение с другой `confirmed`-бронью →
+  `409 BOOKING_SLOT_TAKEN` (включая гонку через exclusion-ограничение);
+- `version` увеличивается на 1, `updatedAt` обновляется, в ту же транзакцию пишется событие
+  `updated` с прежним и новым интервалом и суммами; ответ `200 OK` с обновлённой бронью.
+
+## Отмена [#cancel]
+
+`POST /api/businesses/:businessId/bookings/:bookingId/cancel` (`cancelBookingSchema`: `{ reason? }`,
+`reason` до 500 символов):
+
+- только для `confirmed`; иначе `404 BOOKING_NOT_FOUND` или `409 INVALID_STATUS_TRANSITION`
+  (повторная отмена тоже `409`);
+- транзакционно выставляются `status = 'cancelled'`, `cancelledAt = now()`, `version + 1` и
+  пишется событие `cancelled` с `reason` (или `null`) и `cancelledAt`;
+- запись брони сохраняется в истории, но слот освобождается: `availability` и проверка пересечений
+  учитывают только `confirmed`, поэтому время сразу доступно для новой брони;
+- ответ `200 OK` с отменённой бронью.
+
+## Аудит: booking_events [#events]
+
+Каждое изменение брони пишет строку в `booking_events` в той же транзакции (`business_id`,
+`booking_id`, `type`, `actor_type`, `actor_user_id`, `payload` JSONB, `created_at`). Админские
+действия пишут `actorType: 'admin'`, `actorUserId` = id администратора:
+
+| Событие | Когда | `payload` |
+| --- | --- | --- |
+| `created` | создание брони | `hallId`, `startsAt`, `endsAt`, `baseAmount`, `discountAmount`, `totalAmount`, `source` |
+| `updated` | перенос | `previousStartsAt`, `previousEndsAt`, `startsAt`, `endsAt`, `previousTotalAmount`, `totalAmount`, `baseAmount` |
+| `cancelled` | отмена | `reason` (или `null`), `previousStatus`, `status`, `cancelledAt` |
+
+## Доступность слотов [#availability]
+
+`GET /api/businesses/:businessId/availability?from=&to=&hallId=` (`availabilityQuerySchema`: `from <
+to`, `hallId` опционален) возвращает `availabilityResponseSchema`:
+`{ from, to, halls: [{ hallId, hallName, intervals: [{ from, to }] }] }`.
+
+Алгоритм `calculateAvailableSlots` (`bookings/domain/availability.ts`):
+
+1. Для каждого локального дня из `[from, to)` в таймзоне бизнеса берутся рабочие интервалы
+   расписания (`getWorkingIntervalsForDate`) и обрезаются границами запрошенного диапазона;
+   закрытые дни не дают интервалов. Соседние рабочие интервалы объединяются (например, при
+   расписании `00:00–24:00` несколько дней подряд сливаются в один).
+2. Занятые интервалы — только `confirmed`-брони пересекающие диапазон (`listConfirmedIntervalsInRange`),
+   обрезанные диапазоном и объединённые: смежные брони `[10:00, 12:00)` и `[12:00, 13:00)` дают один
+   занятый блок без нулевого промежутка.
+3. Из каждого рабочего интервала вычитаются занятые → отсортированные полуоткрытые свободные
+   интервалы `[from, to)` в UTC ISO.
+4. Ограничения: `rangeEnd > rangeStart`, не длиннее 370 дней → иначе `422 INVALID_TIME_RANGE`.
+
+Выбор залов: без `hallId` возвращаются только **активные** залы бизнеса; с `hallId` — указанный зал
+этого бизнеса (включая неактивный, полезно для админского календаря/настроек). Чужой или
+некорректный `hallId` → `404 HALL_NOT_FOUND`.
+
+## API [#api]
+
+| Метод и путь | Успех | Доступ | Описание |
+| --- | --- | --- | --- |
+| `GET /api/businesses/:businessId/bookings?from=&to=&hallId=` | `200` | участник | брони всех статусов, пересекающие `[from, to)` (включая «переходные»), сортировка по `startsAt`; `hallId` фильтрует зал (`404 HALL_NOT_FOUND` для чужого) |
+| `POST /api/businesses/:businessId/bookings` | `201` | участник | создать подтверждённую админскую бронь (`createAdminBookingSchema`), цена из расчётного модуля |
+| `PATCH /api/businesses/:businessId/bookings/:bookingId` | `200` | участник | перенести `confirmed`-бронь (`rescheduleBookingSchema`), пересчёт цены, `version + 1` |
+| `POST /api/businesses/:businessId/bookings/:bookingId/cancel` | `200` | участник | отменить `confirmed`-бронь (`cancelBookingSchema`), слот освобождается |
+| `GET /api/businesses/:businessId/availability?from=&to=&hallId=` | `200` | участник | свободные интервалы по активным залам (`availabilityQuerySchema` → `availabilityResponseSchema`) |
+
+Правила меняют оба участника — `owner` и `admin` (`AuthGuard` + `BusinessMemberGuard`). Чужие
+идентификаторы: `404 BUSINESS_NOT_FOUND` (чужой бизнес), `404 HALL_NOT_FOUND`, `404
+BOOKING_NOT_FOUND` (бронь не найдена в бизнесе или невалидный UUID). Публичные маршруты
+клиента (`/api/public/businesses/:slug/...`, `/api/me/bookings`) появятся в этапе 7 и
+переиспользуют `calculateAvailableSlots`, `findConflictingBooking` и exclusion-ограничение.
+
+## Ошибки [#errors]
+
+Формат единый: `{ code, message, details?, requestId }` ([справочник API](/docs/api-reference#errors)).
+
+| Код | HTTP | Когда возникает |
+| --- | --- | --- |
+| `VALIDATION_FAILED` | 400 | тело/query не прошли Zod-схему (`createAdminBookingSchema`, `rescheduleBookingSchema`, `cancelBookingSchema`, `bookingsListQuerySchema`, `availabilityQuerySchema`) |
+| `UNAUTHORIZED` | 401 | нет/невалидна сессия |
+| `BUSINESS_NOT_FOUND` | 404 | чужой или несуществующий бизнес |
+| `HALL_NOT_FOUND` | 404 | зал не найден в бизнесе (в т.ч. чужой `hallId` в фильтре/availability) |
+| `BOOKING_NOT_FOUND` | 404 | бронь не найдена в бизнесе или невалидный UUID |
+| `BOOKING_SLOT_TAKEN` | 409 | пересечение с другой `confirmed`-бронью того же зала (предпроверка или exclusion-ограничение); `details.conflictingBookingId` при предпроверке |
+| `INVALID_STATUS_TRANSITION` | 409 | перенос/отмена не-`confirmed` брони, недопустимый переход статуса |
+| `INVALID_TIME_RANGE` | 422 | `endsAt <= startsAt`, границы не кратны минуте, диапазон availability невалиден или длиннее 370 дней |
+| `BOOKING_DURATION_OUT_OF_RANGE` | 422 | длительность вне `30..1440` минут (`details`: `totalMinutes`, `minMinutes`, `maxMinutes`) |
+| `BOOKING_OUTSIDE_WORKING_HOURS` | 422 | интервал не входит в рабочие часы зала по расписанию (включая закрытый день) |
+| `PRICING_RULE_MISSING` | 422 | часть интервала не покрыта правилами тарифов |
+
+## Тесты
+
+| Файл | Что проверяет |
+| --- | --- |
+| `apps/api/src/modules/bookings/domain/booking-rules.spec.ts` | валидатор интервала (30/60/1440 мин; ноль, отрицательная длина, перевёрнутый интервал, нецелые минуты, 29 и 1441 мин); пересечения — полное, частичное, вложенное, касание границ, другой зал, `cancelled`/`completed`/`no_show` не блокируют, исключение собственной брони при переносе и конфликт с чужой, освобождение слота после отмены; статусная модель — допустимые/недопустимые переходы и `INVALID_STATUS_TRANSITION`; `availableSlots` — пустой день, закрытый день, несколько броней, брони вплотную, обрезка по краям окна, слияние пересекающихся/выходящих за часы броней, полностью занятый день, склейка суток при `00:00–24:00`, невалидный и слишком длинный диапазон |
+| `apps/api/src/modules/bookings/bookings.repository.spec.ts` | маппинг нарушения `bookings_hall_no_overlap` (`23P01`) в `409 BOOKING_SLOT_TAKEN` при создании и переносе; прочие ошибки БД пробрасываются |
+| `apps/api/src/modules/bookings/bookings.controller.spec.ts` | HTTP-поток (`@nestjs/testing` + supertest, in-memory репозитории): 401 и изоляция тенантов, создание с ценой из quote и событием `created`, `promoCode` игнорируется, валидация длительности/рабочих часов/минут/покрытия, `409 BOOKING_SLOT_TAKEN` и касание границ, отмена и освобождение слота, перенос с пересчётом цены и допустимым перекрытием своего прежнего слота, конфликт с чужой бронью, `409 INVALID_STATUS_TRANSITION`, список броней с фильтром и «переходными» бронями, availability по расписанию и подтверждённым броням, активные/неактивные залы, закрытый день |
+| `apps/api/src/common/database/postgres-error.spec.ts` | `isUniqueViolation` и `isExclusionViolation` для ошибок в обёртке Drizzle |
+| `packages/contracts/src/contracts.spec.ts` | `bookingsListQuerySchema` (диапазон и опциональный `hallId`) |
+
+Ограничения прототипа: промокоды и скидки — этап 8 (`discountAmount = 0`); смена статуса на
+`completed`/`no_show` через API не выставляется (доменная модель готова); повторяющихся/серийных
+броней нет; публичное бронирование и личный кабинет клиента — этап 7.

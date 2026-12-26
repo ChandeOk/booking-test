@@ -345,3 +345,96 @@ repo-скоупинг (реальные guard'ы — в этапе 3); `z.object
 | Юнит-тест котировки на 20 минут падал с `BOOKING_DURATION_OUT_OF_RANGE` | минимальная длительность quote равна 30 минутам (как у будущей брони), в тесте был выбран недопустимый интервал              | тест переписан на 90 и 40 минут (`150002` и `66667` коп.)                                                                                                                            |
 | Ожидания теста «полный день» были `[720, 720]` минут                    | интервал `00:00–24:00` целиком лежит в одном локальном дне (понедельник) и не пересекает локальную полночь внутри себя       | ожидание исправлено на один сегмент `1440` мин                                                                                                                                       |
 | `pnpm --filter @booking/web add luxon` попросил `pnpm approve`          | pnpm 12 блокирует install-скрипты новых пакетов до подтверждения                                                             | скрипты luxon не требуются (чистый JS), сборка и typecheck прошли без подтверждения                                                                                                  |
+
+### Этап 6 «Бронирование и календарь администратора (3.2)» — завершён 26.12.2026
+
+Согласованные с пользователем решения (запись №12 в `REVS.md`):
+
+- админский API — только создание, перенос и отмена брони (по ROADMAP); статусная модель
+  `confirmed → completed | cancelled | no_show` и терминальность реализованы доменными функциями
+  и unit-тестами, отдельного эндпоинта смены статуса и кнопок «Завершить»/«Не пришёл» в UI нет;
+- перед выбором подхода проверены библиотеки: UI SDK `Calendar` (месячная сетка) и `Timeline`
+  (лента событий) не дают многоколоночной временной сетки; Schedule-X resource view — платный
+  premium-плагин; FullCalendar `resource-timegrid` — коммерческая лицензия; react-big-calendar не
+  поддерживает колонки залов «из коробки». По ответу пользователя («если подходящих нет — первый
+  вариант») календарь сделан своей сеткой: день — колонки активных залов, неделя — 7 дней ×
+  подколонки залов на общей оси 30 минут с горизонтальным скроллом;
+- в сетке календаря отображаются только `confirmed`-брони (API `GET /bookings` возвращает все
+  статусы, отменённые исчезают из сетки и освобождают слот);
+- `promoCode` в запросах игнорируется до этапа 8 (`discountAmount = 0`, `promoCodeId = null`);
+- ось времени динамическая: от минимального открытия до максимального закрытия отображаемых
+  залов и дней (округление до 30 минут), при отсутствии рабочих дней — `10:00–22:00` с пояснением.
+
+Что делегировано ИИ:
+
+- контракты: `bookingsListQuerySchema`/`BookingsListQuery` в `packages/contracts/src/booking.ts`,
+  тесты контрактов (31);
+- API: перенос `validateBookingInterval` в `bookings/domain/interval.ts` (переиспользуется
+  `pricing/domain/quote.ts` как `validateQuoteInterval`); доменные `bookings/domain/status.ts`
+  (переходы статусов, терминальность, `INVALID_STATUS_TRANSITION`), `bookings/domain/conflicts.ts`
+  (`doBookingIntervalsOverlap`, `findConflictingBooking`), `bookings/domain/availability.ts`
+  (`calculateAvailableSlots`); `isExclusionViolation` в `postgres-error.ts`; `BookingsRepository`
+  (список, поиск, подтверждённые пересечения, `createWithEvent`/`rescheduleWithEvent`/
+  `cancelWithEvent` в транзакциях, `listConfirmedIntervalsInRange`, маппинг
+  `bookings_hall_no_overlap` → `409 BOOKING_SLOT_TAKEN`), `BookingsService` (цена и проверки через
+  `PricingService.quoteForAdmin`, аудит `booking_events`, `getAvailability`), `BookingsController`
+  (`GET/POST /bookings`, `PATCH /bookings/:bookingId`, `POST /bookings/:bookingId/cancel`,
+  `GET /availability`), `BookingsModule`; `PricingModule` экспортирует `PricingService`;
+- web: `lib/business-time.ts` (`getLocalDayRangeUtc`, `getWeekRangeUtc`, `getLocalWeekday`,
+  `formatCalendarDayTitle`, `formatLocalDateLong`, `formatWeekRangeLabel` и др.);
+  `features/bookings/*` — `queries.ts` (ключи, `refetchInterval: 30_000`, мутации с инвалидацией
+  bookings/availability и обновлением при `409`), `booking-error-messages.ts`,
+  `booking-format.ts`, `BookingFormDialog` (создание по клику на слот и перенос: дата, время,
+  длительность, маска и нормализация телефона, живой quote, обработка 409), `BookingCancelDialog`
+  (подтверждение + причина), `AdminCalendarPage` (день/неделя, навигация, динамическая ось,
+  колонки/подколонки залов, слоты из availability, блоки confirmed-броней, линия текущего времени,
+  легенда, адаптивность, поповер карточки брони на UI SDK `Popover` с `anchor`, состояния
+  загрузки/ошибок/пустоты); маршрут `/admin/$businessId/calendar` вместо заглушки; обновлены
+  тексты онбординга и `/ui-kit`, футер «Этап 6 из 11»;
+- тесты: `booking-rules.spec.ts` (21), `bookings.repository.spec.ts` (3),
+  `bookings.controller.spec.ts` (7), расширены `postgres-error.spec.ts` и `contracts.spec.ts`;
+  итого 160 API + 31 contracts + 3 mock = 194;
+- документация: полные страницы `features/booking-rules` (`#model`, `#limits`, `#overlaps`,
+  `#statuses`, `#create`, `#reschedule`, `#cancel`, `#events`, `#availability`, `#api`, `#errors`)
+  и `features/admin-calendar` (`#layout`, `#navigation`, `#grid`, `#card`, `#dialogs`, `#queries`),
+  обновления `api-reference` (`#bookings`), `features/index`, `meta.json`, `index`,
+  `contributing`, `architecture/domain-model`, `features/onboarding`, `features/schedule`,
+  `features/pricing`, `features/businesses-and-halls`, `AGENTS.md`, `ROADMAP.md`.
+
+Что проверялось:
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` — зелёные;
+- Docker Compose (пересобраны `api`, `web`, `docs`, `mock-external`): curl-сценарий владельца
+  Demo Studio — создание брони с ценой из quote и игнорированием `promoCode`, событие `created`;
+  `400` на неформатированный телефон; `422 BOOKING_DURATION_OUT_OF_RANGE`,
+  `BOOKING_OUTSIDE_WORKING_HOURS`, `INVALID_TIME_RANGE`; `409 BOOKING_SLOT_TAKEN` с
+  `conflictingBookingId`; касание границ `11:00` допустимо; перенос с пересчётом цены (после
+  правила вторника `2000 ₽/ч` 2 часа → `400000` коп.), допустимое перекрытие своего прежнего слота
+  (сдвиг `10:00–11:00` → `10:30–11:00`, `75000` коп., `version: 2`), конфликт с чужой бронью; отмена
+  (`cancelledAt`, `version`, событие `cancelled` с причиной), повторная отмена/перенос отменённой →
+  `409 INVALID_STATUS_TRANSITION`; освобождение слота в `availability`; список с фильтром зала и
+  всеми статусами; прямой SQL-insert пересекающейся confirmed-брони отклонён ограничением
+  `bookings_hall_no_overlap` (`23P01`); seed-состояние восстановлено;
+- headless Chrome по CDP: вход владельцем → `/calendar`: 3 активных зала, динамическая ось
+  `10:00–21:00` (до `22:00`), линия текущего времени, 24 свободных слота; клик по слоту `13:00`
+  зала А → диалог «Новая бронь» с предзаполнением и quote `1 500 ₽`, маска телефона
+  `+7 (900) 123-45-67`; создание → блок «Анна Тестова 13:00–14:00», слот занят; поповер карточки
+  (телефон, стоимость, статус «Подтверждена», источник «Админ», кнопки), закрытие по Esc с
+  возвратом фокуса на блок; перенос на `14:00` + 2 часа → quote `3 000 ₽`, блок `14:00–16:00`;
+  попытка создать бронь с занятым временем → `409` и русское сообщение в диалоге, сетка обновилась;
+  отмена через подтверждение с причиной → блок исчез, слот `14:00` снова свободен, в API бронь
+  `cancelled:v3`; режим «Неделя» — 7 колонок (`пн 21.12 … вс 27.12`) и 21 подколонка залов,
+  навигация «Вперёд» (`28 дек. – 3 янв. 2027`) и «Сегодня»; на ширине 390 px переключатель режимов
+  скрыт и показана мобильная подсказка;
+- в собранной документации найдены все якоря `booking-rules`, `admin-calendar`,
+  `api-reference#bookings`.
+
+Проблемы, найденные и исправленные в ходе работы:
+
+| Проблема                                                                                                  | Причина                                                                                                                                                             | Исправление                                                                                                                                             |
+| --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| В `rescheduleWithEvent` при `23P01` в `details.hallId` попадала строка `startsAt`                         | опечатка в формировании деталей ошибки                                                                                                                              | детали исправлены на `{ startsAt, endsAt }`                                                                                                             |
+| `biome check` ругался на вложенные тернарники в `BookingFormDialog` и `role="group"` на `div` в календаре | запрет `noNestedTernary`; a11y-правило `useSemanticElements`                                                                                                        | цепочки заменены на `if/else`-переменные (`submitButtonLabel`, `quotePreviewContent`); переключатель режимов переведён на `fieldset` + `legend.sr-only` |
+| `useEffect` в `BookingCancelDialog` с зависимостью `booking.id` ловил `useExhaustiveDependencies`         | в эффекте не используется `booking.id`, диалог монтируется заново на каждую бронь                                                                                   | зависимость сокращена до `[open]`                                                                                                                       |
+| Юнит-тесты падали на хелпере `moscowUtc` и `findConflictingBooking`                                       | ручная арифметика часов давала невалидные даты для полуночи; в кандидате не был указан `hallId`; `createBooking` в HTTP-спеке был `async` и ломал цепочку supertest | хелпер переведён на Luxon, в кандидат добавлен `hallId`, `createBooking` стал синхронным, фейк БД обёрнут в `{ db: { transaction } }`                   |
+| Проверка exclusion-ограничения через SQL сначала «прошла» (`INSERT 0 1`)                                  | к моменту вставки подтверждённых броней в этом зале не осталось (первая перенесена, вторая отменена)                                                                | повторено на интервале перенесённой confirmed-брони — PostgreSQL вернул `23P01 bookings_hall_no_overlap`; тестовые данные удалены                       |
