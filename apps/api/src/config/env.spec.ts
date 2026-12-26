@@ -35,4 +35,15 @@ describe('parseEnv', () => {
   it('rejects a TEST_OTP_CODE that is not four digits', () => {
     expect(() => parseEnv({ DATABASE_URL: localDatabaseUrl, TEST_OTP_CODE: 'abcd' })).toThrow();
   });
+
+  it('parses the optional OPENAPI_ENABLED flag and leaves it undefined by default', () => {
+    expect(parseEnv({ DATABASE_URL: localDatabaseUrl }).OPENAPI_ENABLED).toBeUndefined();
+    expect(
+      parseEnv({ DATABASE_URL: localDatabaseUrl, OPENAPI_ENABLED: 'true' }).OPENAPI_ENABLED,
+    ).toBe(true);
+    expect(
+      parseEnv({ DATABASE_URL: localDatabaseUrl, OPENAPI_ENABLED: 'false' }).OPENAPI_ENABLED,
+    ).toBe(false);
+    expect(() => parseEnv({ DATABASE_URL: localDatabaseUrl, OPENAPI_ENABLED: 'yes' })).toThrow();
+  });
 });

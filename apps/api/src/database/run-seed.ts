@@ -1,8 +1,8 @@
 import { runSeed } from './seed';
 
 runSeed()
-  .then((insertedRecords) => {
-    console.log(`Seed finished: ${insertedRecords} records inserted`);
+  .then((seedResult) => {
+    console.log(`Seed finished: ${JSON.stringify(seedResult)}`);
   })
   .catch((error: unknown) => {
     console.error('Seed failed', error);

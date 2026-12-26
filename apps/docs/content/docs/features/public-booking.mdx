@@ -1,0 +1,24 @@
+---
+title: Публичная страница бронирования и личный кабинет
+description: Самостоятельное бронирование клиентом по ссылке /book/<slug> и личный кабинет (этап 7)
+---
+
+Раздел будет наполнен в **этапе 7**. Контракты — `createPublicBookingSchema`, `availabilityQuerySchema`,
+`availabilityResponseSchema`, `quoteRequestSchema`, `quoteResponseSchema`, `publicHallSchema`
+(`packages/contracts`).
+
+Планируемое поведение:
+
+- публичные эндпоинты без авторизации отдают только активные данные и публичные проекции:
+  `GET /api/public/businesses/:slug` (бизнес, залы, расписание),
+  `GET /api/public/businesses/:slug/availability?hallId=&from=&to=` (свободные интервалы),
+  `POST /api/public/businesses/:slug/pricing/quote` (цена с разбивкой);
+- `POST /api/public/businesses/:slug/bookings` — только для аутентифицированного клиента (cookie
+  сессии); телефон берётся из сессии, цена считается на сервере; при гонке — `409 BOOKING_SLOT_TAKEN`;
+- личный кабинет: `GET /api/me/bookings` (брони во всех компаниях), `GET /api/me/bookings/:bookingId`,
+  `POST /api/me/bookings/:bookingId/cancel` (только своя бронь, только `confirmed` и до начала);
+- UI: `/book/$slug` (зал → дата → свободный интервал → длительность → цена → имя и телефон → OTP
+  `0000` → подтверждение) и `/account/bookings`.
+
+Публичные ответы не содержат персональных данных других клиентов (см.
+[Мультитенантность](/docs/architecture/multi-tenancy)).

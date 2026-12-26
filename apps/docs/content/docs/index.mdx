@@ -16,17 +16,27 @@ description: Что это за проект, как устроена докум
 | Раздел | Содержание |
 | --- | --- |
 | [Быстрый старт](/docs/getting-started) | Запуск через Docker Compose, адреса сервисов, переменные окружения, база данных, health-check |
-| [Правила разработки](/docs/contributing) | Скиллы, правила кода, TSDoc с `@link`, тесты, соглашения по Tailwind и UI SDK |
-| [Архитектура](/docs/architecture/overview) | Модульный монолит, доменная модель, мультитенантность (этап 2) |
+| [Правила разработки](/docs/contributing) | Скиллы, правила кода, TSDoc с `@link`, тесты, соглашения по API, Tailwind и UI SDK |
+| [Справочник API](/docs/api-reference) | Формат ошибок и валидации, request id, OpenAPI, черновик эндпоинтов по модулям |
+| [Архитектура](/docs/architecture/overview) | Модульный монолит, [доменная модель](/docs/architecture/domain-model), [мультитенантность](/docs/architecture/multi-tenancy) |
 | [Функциональность](/docs/features) | Обзоры реализованных этапов: авторизация, бизнес и залы, тарифы, бронирование, клиентская часть, промокоды |
 | [Интеграции](/docs/integrations) | Исходящие webhooks, входящий API, mock-сервис внешней системы (этап 9) |
 | [ADR](/docs/adr/004-tailwind-and-ui-sdk) | Принятые архитектурные решения и их обоснование |
 
 ## Текущий статус
 
-Этап 1 «Скиллы, правила и инициализация» завершён: монорепозиторий pnpm workspace, каркасы
-`apps/api`, `apps/web`, `apps/docs`, `apps/mock-external`, пакет `packages/contracts`, дизайн-система
-и Docker Compose. Следующий этап — архитектура, доменная модель и контракты.
+Завершены этапы 1 и 2:
+
+- **Этап 1 «Скиллы, правила и инициализация»** — монорепозиторий pnpm workspace, каркасы `apps/api`,
+  `apps/web`, `apps/docs`, `apps/mock-external`, пакет `packages/contracts`, дизайн-система и
+  Docker Compose.
+- **Этап 2 «Архитектура, доменная модель и контракты»** — 15 таблиц Drizzle с миграциями и
+  exclusion-ограничением броней, идемпотентный seed демо-данных, Zod-контракты всех модулей,
+  `StandardSchemaValidationPipe` + единый конверт ошибок, request-id и JSON-логи, OpenAPI
+  (`/api/docs`, `/api/openapi.json`), модуль времени на Luxon, tenant-scope помощники, ADR-001 и
+  ADR-002, документация архитектуры и справочник API.
+
+Следующий этап — авторизация по телефону (OTP `0000`) и сессии.
 
 ## Ключевые решения
 
@@ -35,6 +45,6 @@ description: Что это за проект, как устроена докум
   `components/ui` на headless-поведениях UI SDK (`@ui-sdk/core`, `@ui-sdk/react`).
 - Авторизация — единый OTP-flow с тестовым кодом `0000` (этап 3).
 - Внешняя система для демонстрации интеграций — приложение `apps/mock-external` (этап 9).
-- Тесты — только unit-тесты доменной логики (Vitest) в `apps/api`.
+- Тесты — unit-тесты доменной логики и общих механизмов API (Vitest) в `apps/api` и `packages/contracts`.
 
 Полный план с чекбоксами — в файле `ROADMAP.md` в корне репозитория.

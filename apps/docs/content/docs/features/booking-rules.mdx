@@ -1,0 +1,28 @@
+---
+title: Бронирование и пересечения
+description: Полуоткрытые интервалы, запрет пересечений одного зала, статусы, перенос и отмена (этап 6)
+---
+
+Раздел будет наполнен в **этапе 6**. Контракты — `packages/contracts/src/booking.ts`
+(`createAdminBookingSchema`, `createPublicBookingSchema`, `rescheduleBookingSchema`,
+`cancelBookingSchema`, `bookingSchema`, `bookingEventSchema`, `availabilityQuerySchema`,
+`availabilityResponseSchema`, `MIN_BOOKING_DURATION_MINUTES`, `MAX_BOOKING_DURATION_MINUTES`),
+таблицы — `bookings`, `booking_events`.
+
+Правила:
+
+- интервал брони — полуоткрытый `[startsAt, endsAt)`; длительность от 30 минут до 24 часов;
+- только `confirmed`-брони занимают слот; касание границ (`endsAt = startsAt` следующей брони)
+  допустимо; другой зал и `cancelled`/`completed`/`no_show` слот не блокируют;
+- бронь должна входить в рабочие часы зала в таймзоне бизнеса;
+- пересечения запрещены на уровне PostgreSQL: exclusion-ограничение `bookings_hall_no_overlap`
+  (`EXCLUDE USING gist (hall_id WITH =, tstzrange(starts_at, ends_at, '[)') WITH &&)
+  WHERE (status = 'confirmed')`), нарушение маппится в `409 BOOKING_SLOT_TAKEN`;
+- статусы: `confirmed` → `completed` / `cancelled` / `no_show`; `cancelled`, `completed`, `no_show`
+  терминальны; перенос и отмена — только для `confirmed`; отмена клиентом — только до начала брони;
+- перенос (`PATCH .../bookings/:bookingId`) — обновление той же строки с пересчётом стоимости и
+  скидки; отмена (`POST .../cancel`) заполняет `cancelledAt` и освобождает слот;
+- `availableSlots` — чистая функция: рабочее окно минус занятые `confirmed`-брони;
+- каждое изменение пишет `booking_events` в той же транзакции.
+
+Календарь администратора — в [Обзоре функциональности](/docs/features).

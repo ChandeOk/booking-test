@@ -1,0 +1,22 @@
+---
+title: Авторизация по телефону (OTP)
+description: Поток входа по телефону с тестовым кодом 0000, cookie-сессии и guards (этап 3)
+---
+
+Раздел будет наполнен в **этапе 3**. Контракты уже зафиксированы в `packages/contracts/src/auth.ts`
+(`requestOtpSchema`, `requestOtpResponseSchema`, `verifyOtpSchema`, `authUserSchema`,
+`authSessionSchema`), таблицы — `users` и `otp_challenges`.
+
+Планируемое поведение:
+
+- `POST /api/auth/otp/request` — нормализация телефона `+7XXXXXXXXXX`, создание challenge с кодом
+  `0000` (из `TEST_OTP_CODE`), TTL 5 минут, cooldown 60 секунд, лимит попыток 5;
+- `POST /api/auth/otp/verify` — проверка кода (constant-time), срока, попыток и одноразовости;
+  сессия в httpOnly cookie `session` (SameSite=Lax, Secure в production, 30 дней);
+- `POST /api/auth/logout`, `GET /api/auth/me` (пользователь и членства в бизнесах);
+- guards `AuthGuard` (сессия → `request.actor`) и `BusinessMemberGuard` (членство через
+  `BusinessesRepository.isMember` → `request.tenantScope` или `404 BUSINESS_NOT_FOUND`);
+- коды ошибок: `OTP_INVALID_CODE`, `OTP_EXPIRED`, `OTP_TOO_MANY_ATTEMPTS`, `OTP_RESEND_COOLDOWN`,
+  `UNAUTHORIZED`, `FORBIDDEN`.
+
+Общие правила валидации и ошибок — в [справочнике API](/docs/api-reference#errors).

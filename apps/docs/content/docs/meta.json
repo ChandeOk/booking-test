@@ -1,4 +1,13 @@
 {
   "title": "Документация",
-  "pages": ["index", "getting-started", "contributing", "architecture", "features", "integrations", "adr"]
+  "pages": [
+    "index",
+    "getting-started",
+    "contributing",
+    "api-reference",
+    "architecture",
+    "features",
+    "integrations",
+    "adr"
+  ]
 }

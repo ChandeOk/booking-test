@@ -81,6 +81,11 @@
 - `style/useImportType` в Biome отключён: классы, которые NestJS подставляет через DI, должны
   импортироваться как значения (`import { DatabaseService } from ...`), иначе `design:paramtypes`
   получает `Function`;
+- входные DTO в контрактах — `z.object()`: неизвестные ключи вырезаются (решение этапа 2); `z.strictObject()` —
+  только там, где лишние поля должны отклоняться явно; для `@Param`/`@Query` — `z.coerce.*`;
+- API-соглашения (валидация `StandardSchemaValidationPipe`, конверт ошибок `{ code, message, details?, requestId }`,
+  `DomainError` + `HTTP_STATUS_BY_ERROR_CODE`, `X-Request-Id`, OpenAPI `/api/docs` и `/api/openapi.json` вне
+  production, tenant-scope, время через Luxon) — см. `/docs/api-reference` и `/docs/contributing#api-conventions`;
 - опирайтесь на актуальную документацию, а не на память: перед выбором API сверяйтесь с официальными
   доками и установленными пакетами (`node_modules/**/docs`, `.d.ts`) — NestJS (включая
   StandardSchemaValidationPipe и Swagger 12), TanStack Router/Query, UI SDK (`docs/llms.txt`
@@ -113,14 +118,22 @@
  */
 ```
 
-| Модуль                                                                   | Страница документации                                           |
-| ------------------------------------------------------------------------ | --------------------------------------------------------------- |
-| `apps/api/src/config/env.ts`                                             | `/docs/getting-started#environment`                             |
-| `apps/api/src/health/*`, `packages/contracts/src/health.ts`              | `/docs/getting-started#health-check`                            |
-| `apps/api/src/database/*`                                                | `/docs/getting-started#database`, `/docs/architecture/overview` |
-| `apps/mock-external/**`                                                  | `/docs/getting-started#mock-external`                           |
-| `apps/web/src/components/ui/**`                                          | `/docs/contributing#tailwind-and-ui-sdk`                        |
-| `apps/web/src/lib/*`, `apps/web/src/router.tsx`, `apps/web/src/routes/*` | `/docs/contributing#frontend-conventions`                       |
+| Модуль / файл                                                            | Страница документации                                                                              |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `apps/api/src/config/env.ts`                                             | `/docs/getting-started#environment`                                                                |
+| `apps/api/src/health/*`, `packages/contracts/src/health.ts`              | `/docs/getting-started#health-check`                                                               |
+| `apps/api/src/database/*`, `apps/api/src/database/schema/*`              | `/docs/getting-started#database`, `/docs/architecture/domain-model`, `/docs/adr/002-time-handling` |
+| `apps/api/src/database/seed.ts`                                          | `/docs/getting-started#demo-data`                                                                  |
+| `apps/api/src/common/errors/*`                                           | `/docs/api-reference#errors`                                                                       |
+| `apps/api/src/common/validation/*`                                       | `/docs/api-reference#validation`                                                                   |
+| `apps/api/src/common/http/*`                                             | `/docs/api-reference#request-id`                                                                   |
+| `apps/api/src/common/openapi/*`                                          | `/docs/api-reference#openapi`                                                                      |
+| `apps/api/src/common/tenant/*`, `apps/api/src/modules/businesses/*`      | `/docs/architecture/multi-tenancy#tenant-scope`                                                    |
+| `apps/api/src/common/time/*`                                             | `/docs/adr/002-time-handling`                                                                      |
+| `packages/contracts/src/*`                                               | `/docs/api-reference#contracts`, `/docs/architecture/domain-model`                                 |
+| `apps/mock-external/**`                                                  | `/docs/getting-started#mock-external`                                                              |
+| `apps/web/src/components/ui/**`                                          | `/docs/contributing#tailwind-and-ui-sdk`                                                           |
+| `apps/web/src/lib/*`, `apps/web/src/router.tsx`, `apps/web/src/routes/*` | `/docs/contributing#frontend-conventions`                                                          |
 
 Полная версия правил и примеров — страница `contributing`:
 http://localhost:3002/docs/contributing (исходник — `apps/docs/content/docs/contributing.mdx`).

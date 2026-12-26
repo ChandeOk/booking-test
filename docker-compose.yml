@@ -30,6 +30,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-booking}:${POSTGRES_PASSWORD:-booking}@postgres:5432/${POSTGRES_DB:-booking}
       WEB_ORIGIN: http://localhost:${WEB_PORT:-3001}
       TEST_OTP_CODE: ${TEST_OTP_CODE:-0000}
+      # NODE_ENV=production отключает OpenAPI по умолчанию; для локального прототипа включаем явно
+      OPENAPI_ENABLED: ${OPENAPI_ENABLED:-true}
     ports:
       - "${API_PORT:-3000}:3000"
     depends_on:

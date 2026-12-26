@@ -1,0 +1,260 @@
+---
+title: Справочник API
+description: Базовый URL, формат ошибок и валидации, request id, OpenAPI и черновой перечень эндпоинтов по модулям
+---
+
+Черновик справочника API этапа 2: единые соглашения зафиксированы и уже работают в коде, перечень
+эндпоинтов по модулям дополняется по мере реализации этапов 3–9. Актуальная схема запросов и
+ответов доступна в OpenAPI (см. ниже), а типы — в `packages/contracts`.
+
+- **Базовый URL:** `http://localhost:3000/api` (в production — same-origin `/api` через nginx).
+- **Формат:** JSON (`application/json; charset=utf-8`), кроме Swagger UI и Markdown-экспорта документации.
+- **Время:** ISO-8601 с `Z` или числовым смещением (контракт `isoDateTimeSchema`); в БД хранится UTC.
+- **Деньги:** целые числа в копейках (например, `150000` = 1500.00 ₽).
+- **Аутентификация:** httpOnly cookie `session` для администраторов и клиентов (этап 3);
+  заголовок `X-Api-Key` — для входящего API интеграций `/api/integrations/v1/...` (этап 9).
+
+## Ошибки [#errors]
+
+Все ошибки API возвращаются в едином конверте (схема `apiErrorSchema` из `@booking/contracts`):
+
+```json
+{
+  "code": "VALIDATION_FAILED",
+  "message": "Request validation failed",
+  "details": [{ "path": "phone", "message": "Phone must be in +7XXXXXXXXXX format" }],
+  "requestId": "0b0e5f5e-6e1c-4d5a-9a01-6d2f3f6f0a11"
+}
+```
+
+- `code` — машиночитаемый код из `ERROR_CODES` (`@booking/contracts`), `message` — понятное человеку
+  сообщение, `details` — опциональные структурированные детали (для валидации — массив
+  `{ path, message }`), `requestId` — идентификатор запроса (совпадает с заголовком `X-Request-Id`).
+- Конверт формирует глобальный `ApiExceptionFilter` (`apps/api/src/common/errors/api-exception.filter.ts`):
+  - `DomainError(code, message, details?)` → HTTP-статус из `HTTP_STATUS_BY_ERROR_CODE`
+    (`apps/api/src/common/errors/http-status-by-error-code.ts`), `code` и `message` ошибки;
+  - исключения NestJS (`NotFoundException`, `HttpException`, ...) → общий код по статусу
+    (`getGenericErrorCodeForHttpStatus`);
+  - любые другие ошибки → `500 INTERNAL_ERROR` с сообщением `Internal server error` без внутренних
+    деталей; стек и контекст пишутся в лог с `requestId`.
+
+| Группа кодов | Коды | HTTP |
+| --- | --- | --- |
+| Общие | `VALIDATION_FAILED`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `TOO_MANY_REQUESTS`, `INTERNAL_ERROR` | 400, 401, 403, 404, 409, 429, 500 |
+| Бизнес и залы | `BUSINESS_NOT_FOUND`, `BUSINESS_SLUG_TAKEN`, `HALL_NOT_FOUND`, `HALL_NAME_TAKEN`, `SCHEDULE_INVALID` | 404, 409, 422 |
+| Тарифы и время | `PRICING_RULE_NOT_FOUND`, `PRICING_RULE_INVALID`, `PRICING_RULE_CONFLICT`, `PRICING_RULE_MISSING`, `INVALID_TIME_RANGE` | 404, 409, 422 |
+| Брони | `BOOKING_NOT_FOUND`, `BOOKING_SLOT_TAKEN`, `BOOKING_OUTSIDE_WORKING_HOURS`, `BOOKING_DURATION_OUT_OF_RANGE`, `INVALID_STATUS_TRANSITION` | 404, 409, 422 |
+| OTP | `OTP_INVALID_CODE`, `OTP_EXPIRED`, `OTP_TOO_MANY_ATTEMPTS`, `OTP_RESEND_COOLDOWN` | 400, 429 |
+| Промокоды | `PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`, `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT`, `PROMO_CODE_INVALID` | 422 |
+| Интеграции | `WEBHOOK_ENDPOINT_NOT_FOUND`, `WEBHOOK_DELIVERY_NOT_FOUND`, `API_KEY_NOT_FOUND`, `INVALID_API_KEY`, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_KEY_REQUIRED` | 404, 401, 409, 400 |
+
+Точный список и статусы — `HTTP_STATUS_BY_ERROR_CODE` (покрыт unit-тестом на полноту).
+
+## Валидация [#validation]
+
+Валидация входа выполняется встроенным **`StandardSchemaValidationPipe`** из `@nestjs/common` 12
+(собственный `ZodValidationPipe` не используется). Схемы — Zod 4 из `packages/contracts`; они
+реализуют Standard Schema и Standard JSON Schema, поэтому попадают и в OpenAPI.
+
+```ts
+@Post()
+createBooking(
+  @Body({ schema: createAdminBookingSchema }) bookingInput: CreateAdminBookingInput,
+) { /* ... */ }
+
+@Get(':bookingId')
+findBooking(
+  @Param('bookingId', { schema: z.uuid() }) bookingId: string,
+) { /* ... */ }
+```
+
+Поведение (подтверждено тестом `apps/api/src/common/http/api-foundation.spec.ts`):
+
+- пайп подключён глобально в `main.ts`; параметры без `schema` проходят без изменений;
+- при ошибке выбрасывается `DomainError('VALIDATION_FAILED', ...)` через `exceptionFactory`
+  (`apps/api/src/common/validation/validation-exception.factory.ts`): `details` — массив
+  `{ path, message }`, где `path` — путь до поля через точку (`address.city`, `items.1.email`);
+- `transform` по умолчанию `true`: в обработчик приходит результат схемы (приведение типов,
+  значения по умолчанию, нормализация — например, промокод `demo10` → `DEMO10`);
+- для `@Param` и `@Query` (строки) используются coercing-схемы (`z.coerce.number()`, `z.uuid()` и т. п.);
+- **неизвестные ключи во входных DTO вырезаются**: `createBusinessSchema.parse({ ..., extra: 1 })`
+  не содержит `extra` (политика `z.object()`); для ужесточения конкретной схемы можно взять
+  `z.strictObject()`, но по умолчанию в контрактах используется `z.object()`;
+- кастомные декораторы (`createParamDecorator`) валидируются только при
+  `validateCustomDecorators: true` (понадобится для `@CurrentUser`/`@RawBody` в следующих этапах);
+- при ошибке возвращается `400` с конвертом `VALIDATION_FAILED`:
+
+```json
+{
+  "code": "VALIDATION_FAILED",
+  "message": "Request validation failed",
+  "details": [
+    { "path": "phone", "message": "Phone must be in +7XXXXXXXXXX format" },
+    { "path": "address.city", "message": "Required" }
+  ],
+  "requestId": "invalid-body"
+}
+```
+
+## Request id и логи [#request-id]
+
+`requestContextMiddleware` (`apps/api/src/common/http/request-context.middleware.ts`) выполняется для
+каждого HTTP-запроса:
+
+- берёт входящий заголовок `X-Request-Id` (обрезает до 128 символов) или генерирует новый UUID;
+- кладёт id в `request.requestId`, дублирует в заголовок ответа `X-Request-Id` и в поле `requestId`
+  каждой ошибки;
+- по завершении запроса пишет одну JSON-строку access-лога:
+  `{"level":"info","type":"http_request","requestId":"…","method":"GET","path":"/api/health","statusCode":200,"durationMs":2.5}`.
+
+Ошибки 5xx дополнительно логируются `ApiExceptionFilter` с тем же `requestId`.
+
+## OpenAPI [#openapi]
+
+`setupOpenApi(app)` (`apps/api/src/common/openapi/openapi.ts`) в не-production окружении публикует:
+
+| Адрес | Что это |
+| --- | --- |
+| `http://localhost:3000/api/docs` | Swagger UI |
+| `http://localhost:3000/api/openapi.json` | документ OpenAPI в JSON |
+| `http://localhost:3000/api/openapi.yaml` | документ OpenAPI в YAML |
+
+- По умолчанию OpenAPI включён вне production и отключён при `NODE_ENV=production`; переменная
+  `OPENAPI_ENABLED=true|false` переопределяет это. В Docker Compose API запущен с
+  `NODE_ENV=production` и `OPENAPI_ENABLED=true`, поэтому Swagger доступен локально.
+- `@nestjs/swagger` 12 сам читает `schema` из `@Body`, `@Query`, `@Param` и других
+  параметр-декораторов и конвертирует Zod-схемы через расширение Standard JSON Schema
+  (`~standard.jsonSchema`, Zod 4.2+); `standardSchemaConverter` не требуется.
+- Для интеграционного API зарегистрирована схема безопасности `X-Api-Key` (`integration-api-key`).
+- В Swagger UI отображаются только эндпоинты с описанием через декораторы/схемы; перечень ниже —
+  план, который наполняется по этапам.
+
+## Черновик перечня эндпоинтов
+
+Префикс всех маршрутов — `/api`. В колонке «Этап» указано, когда эндпоинт появляется.
+
+### Система
+
+| Метод и путь | Этап | Описание |
+| --- | --- | --- |
+| `GET /health` | 1 | `200 { status: "ok", database: "up", timestamp }` или `503` при недоступной БД |
+| `GET /docs`, `GET /openapi.json`, `GET /openapi.yaml` | 2 | Swagger UI и документ OpenAPI (вне production) |
+
+### Авторизация (этап 3)
+
+| Метод и путь | Описание |
+| --- | --- |
+| `POST /auth/otp/request` | запрос кода по телефону (`requestOtpSchema`); тестовый код `0000`, TTL, cooldown |
+| `POST /auth/otp/verify` | проверка кода (`verifyOtpSchema`), установка cookie-сессии, ответ `authSessionSchema` |
+| `POST /auth/logout` | завершение сессии |
+| `GET /auth/me` | текущий пользователь и его членства (`authSessionSchema`) |
+
+### Бизнес, залы, расписание (этап 4)
+
+| Метод и путь | Описание |
+| --- | --- |
+| `POST /businesses` | создать бизнес (`createBusinessSchema`) вместе с членством `owner` |
+| `GET /businesses/mine` | бизнесы текущего пользователя (`BusinessMembership[]`) |
+| `GET /businesses/:businessId` | бизнес (только для участника) |
+| `PATCH /businesses/:businessId` | изменить название, slug, таймзону (`updateBusinessSchema`) |
+| `GET /businesses/:businessId/halls` | залы бизнеса |
+| `POST /businesses/:businessId/halls` | создать зал (`createHallSchema`), расписание по умолчанию и базовое тарифное правило |
+| `GET /businesses/:businessId/halls/:hallId` | зал |
+| `PATCH /businesses/:businessId/halls/:hallId` | изменить зал / деактивировать (`updateHallSchema`) |
+| `DELETE /businesses/:businessId/halls/:hallId` | мягкое удаление (деактивация) |
+| `GET /businesses/:businessId/halls/:hallId/schedule` | недельное расписание (`hallScheduleSchema`) |
+| `PUT /businesses/:businessId/halls/:hallId/schedule` | заменить расписание (7 дней) |
+
+### Тарифы и расчёт стоимости (этап 5)
+
+| Метод и путь | Описание |
+| --- | --- |
+| `GET /businesses/:businessId/halls/:hallId/pricing-rules` | правила зала |
+| `POST /businesses/:businessId/halls/:hallId/pricing-rules` | создать правило (`createPricingRuleSchema`) |
+| `PATCH /businesses/:businessId/halls/:hallId/pricing-rules/:ruleId` | изменить правило |
+| `DELETE /businesses/:businessId/halls/:hallId/pricing-rules/:ruleId` | удалить правило |
+| `POST /businesses/:businessId/pricing/quote` | котировка стоимости (`quoteRequestSchema` → `quoteResponseSchema`) |
+| `POST /public/businesses/:slug/pricing/quote` | публичная котировка стоимости |
+
+### Брони и календарь администратора (этап 6)
+
+| Метод и путь | Описание |
+| --- | --- |
+| `GET /businesses/:businessId/bookings?from=&to=&hallId=` | брони всех залов за диапазон |
+| `POST /businesses/:businessId/bookings` | создать бронь (`createAdminBookingSchema`) |
+| `PATCH /businesses/:businessId/bookings/:bookingId` | перенести бронь (`rescheduleBookingSchema`) |
+| `POST /businesses/:businessId/bookings/:bookingId/cancel` | отменить бронь (`cancelBookingSchema`) |
+| `GET /businesses/:businessId/availability?from=&to=&hallId=` | свободные и занятые интервалы (`availabilityQuerySchema` → `availabilityResponseSchema`) |
+
+### Клиентская часть (этап 7)
+
+| Метод и путь | Описание |
+| --- | --- |
+| `GET /public/businesses/:slug` | публичная информация о бизнесе и активных залах |
+| `GET /public/businesses/:slug/availability?hallId=&from=&to=` | свободные интервалы зала |
+| `POST /public/businesses/:slug/bookings` | самостоятельная бронь клиента (`createPublicBookingSchema`, нужна сессия) |
+| `GET /me/bookings` | брони клиента во всех компаниях |
+| `GET /me/bookings/:bookingId` | детали своей брони |
+| `POST /me/bookings/:bookingId/cancel` | отмена своей брони до начала |
+
+### Промокоды (этап 8)
+
+| Метод и путь | Описание |
+| --- | --- |
+| `GET /businesses/:businessId/promo-codes` | список промокодов |
+| `POST /businesses/:businessId/promo-codes` | создать промокод (`createPromoCodeSchema`) |
+| `PATCH /businesses/:businessId/promo-codes/:promoCodeId` | изменить промокод |
+| `DELETE /businesses/:businessId/promo-codes/:promoCodeId` | удалить/деактивировать промокод |
+
+### Интеграции: администрирование (этап 9)
+
+| Метод и путь | Описание |
+| --- | --- |
+| `GET/POST /businesses/:businessId/webhook-endpoints` | список / создание endpoint (`createWebhookEndpointSchema`, секрет показывается один раз) |
+| `PATCH/DELETE /businesses/:businessId/webhook-endpoints/:endpointId` | изменение / удаление endpoint |
+| `POST /businesses/:businessId/webhook-endpoints/:endpointId/rotate-secret` | ротация секрета подписи |
+| `GET /businesses/:businessId/webhook-deliveries?status=&eventType=` | журнал доставок |
+| `POST /businesses/:businessId/webhook-deliveries/:deliveryId/retry` | ручная переотправка |
+| `GET/POST /businesses/:businessId/api-keys` | список / создание API-ключа (секрет показывается один раз) |
+| `DELETE /businesses/:businessId/api-keys/:apiKeyId` | отзыв API-ключа |
+
+### Входящий API внешней системы (этап 9)
+
+Версионируется префиксом `/integrations/v1/...`; требуется `X-Api-Key` (бизнес определяется по
+ключу) и `Idempotency-Key` для мутаций.
+
+| Метод и путь | Описание |
+| --- | --- |
+| `PATCH /integrations/v1/bookings/:bookingId/status` | смена статуса на `completed` или `no_show` (`incomingBookingStatusUpdateSchema`) |
+| `POST /integrations/v1/bookings/:bookingId/cancel` | отмена брони из внешней системы (`incomingBookingCancelSchema`); ответ — `incomingMutationResponseSchema` |
+
+## Соглашения по спискам и фильтрам (план)
+
+- Фильтры передаются query-параметрами и валидируются Zod-схемами (`z.coerce` для чисел и дат).
+- Пагинация: `limit` (1–100, по умолчанию 20) и `offset` (≥ 0); ответ —
+  `{ items: [...], total, limit, offset }`. Для календаря и доступности вместо пагинации
+  используется обязательный диапазон `from`–`to`.
+- Сортировки фиксированы в описании каждого списка (например, брони — по `startsAt`).
+
+## Версионирование
+
+- Публичные и административные эндпоинты прототипа идут без версии в пути (`/api/...`); изменения
+  контрактов отслеживаются в `ROADMAP.md` и документации.
+- Входящий API для партнёров версионируется явно: `/api/integrations/v1/...` — обратно несовместимые
+  изменения выпускаются как `v2` с периодом параллельной поддержки.
+
+## Контракты (`@booking/contracts`) [#contracts]
+
+| Файл | Содержимое |
+| --- | --- |
+| `common.ts` | `phoneSchema`, `uuidSchema`, `isoDateTimeSchema`, `minorUnitsSchema`, `timezoneSchema`, `dayOfWeekSchema`, `minuteOfDaySchema`, `otpCodeSchema`, `promoCodeValueSchema` |
+| `errors.ts` | `ERROR_CODES`, `errorCodeSchema`, `validationIssueSchema`, `validationErrorDetailsSchema`, `apiErrorSchema` |
+| `enums.ts` | статусы брони, источники, типы событий, роли, типы скидок, типы webhook-событий и статусы доставки |
+| `auth.ts` | `requestOtpSchema`, `verifyOtpSchema`, `authSessionSchema`, `authUserSchema` |
+| `business.ts` | `businessSlugSchema`, `createBusinessSchema`, `updateBusinessSchema`, `businessSchema`, `businessMembershipSchema` |
+| `hall.ts` | `createHallSchema`, `updateHallSchema`, `hallSchema`, `publicHallSchema`, `hallScheduleSchema`, дефолты расписания и ставки |
+| `pricing.ts` | `pricingRuleSchema`, `createPricingRuleSchema`, `updatePricingRuleSchema`, `quoteRequestSchema`, `quoteResponseSchema` |
+| `booking.ts` | `createAdminBookingSchema`, `createPublicBookingSchema`, `rescheduleBookingSchema`, `cancelBookingSchema`, `bookingSchema`, `bookingEventSchema`, `availabilityQuerySchema`, `availabilityResponseSchema`, лимиты длительности |
+| `promo.ts` | `createPromoCodeSchema`, `updatePromoCodeSchema`, `promoCodeSchema` |
+| `integration.ts` | webhook-endpoints, журнал доставок, API-ключи, входящие события, конверт webhook-события |
+| `health.ts` | `healthResponseSchema` |

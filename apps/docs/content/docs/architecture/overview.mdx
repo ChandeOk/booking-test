@@ -1,36 +1,158 @@
 ---
 title: Обзор архитектуры
-description: Границы модулей, слои API и взаимодействие приложений (наполняется в этапе 2)
+description: Модульный монолит NestJS, слои API, границы модулей, общие механизмы и путь развития платформы
 ---
 
-Раздел находится в работе: полное описание архитектуры, доменной модели, мультитенантности и
-контрактов появится в **этапе 2** «Архитектура, доменная модель и контракты».
+Прототип построен как **модульный монолит**: одно приложение `apps/api` (NestJS 12 на Express) с
+явными границами предметных модулей и общей PostgreSQL. Такой вариант даёт транзакционную
+целостность броней и промокодов «из коробки», быстрый старт и при этом позволяет позже выделять
+модули и фоновые воркеры без переписывания доменной логики.
 
-## Что уже зафиксировано (этап 1)
+## Контейнеры и связи
 
-- **Модульный монолит на NestJS** (`apps/api`): глобальный префикс `/api`, модули подключаются в
-  `AppModule`; на этапе 1 это `DatabaseModule` (общий `DatabaseService` с `pg` Pool и Drizzle) и
-  `HealthModule` (`GET /api/health`).
-- **Слои модуля**: controller → service → domain (чистые функции) → repository (Drizzle). Чистые
-  доменные функции тестируются unit-тестами без БД.
-- **Контракты** — `packages/contracts`: Zod-схемы и inferred-типы, общие для API и web. Сборка —
-  `tsc` в CommonJS (`dist`), подключается через `workspace:*`.
-- **Web** (`apps/web`): SPA Vite + React 19 + TanStack Router + TanStack Query + Tailwind CSS +
-  UI SDK; в production раздаётся nginx, `/api` проксируется на API (same-origin).
-- **Документация** (`apps/docs`): Fumadocs 17 (Next.js 16), контент в `content/docs`.
-- **Mock внешней системы** (`apps/mock-external`): отдельный NestJS-сервис для интеграций этапа 9.
-- **Хранение** — PostgreSQL 17; миграции Drizzle лежат в `apps/api/drizzle` и применяются до
-  старта API.
+```mermaid
+flowchart TB
+  Web["apps/web — SPA: админка, публичное бронирование, личный кабинет"]
+  Ext["apps/mock-external — имитация внешней системы"]
+  Docs["apps/docs — Fumadocs (порт 3002)"]
 
-## План этапа 2
+  subgraph API["apps/api — NestJS (порт 3000, префикс /api)"]
+    Common["common: validation, errors, http, tenant, time, openapi"]
+    subgraph Modules["Предметные модули"]
+      Auth["auth — OTP, сессии, guards (этап 3)"]
+      Businesses["businesses — бизнес и участники (этап 4)"]
+      Halls["halls — залы и расписание (этап 4)"]
+      Pricing["pricing — тарифы и расчёт стоимости (этап 5)"]
+      Bookings["bookings — брони, доступность, календарь (этап 6)"]
+      Promos["promos — промокоды и скидки (этап 8)"]
+      Integrations["integrations — webhooks, входящий API, outbox-воркер (этап 9)"]
+    end
+    Repos["Репозитории на Drizzle (tenant-scope по business_id)"]
+  end
 
-1. Модули `auth`, `businesses`, `halls`, `pricing`, `bookings`, `promos`, `integrations`, `audit`.
-2. ER-модель всех сущностей и миграции.
-3. Мультитенантность: `business_id` в тенантных таблицах, tenant-scope в репозиториях, проверка
-   membership в guard.
-4. Единые механизмы API: встроенный `StandardSchemaValidationPipe` из `@nestjs/common` 12 (Zod-схемы
-   из `packages/contracts` через `schema` в `@Body`/`@Query`/`@Param`, собственный pipe не нужен),
-   `exceptionFactory` и фильтр ошибок `{ code, message, details?, requestId }`, request-id,
-   structured logging, OpenAPI (`@nestjs/swagger` 12 читает Standard Schema и конвертирует Zod 4.2+
-   через `~standard.jsonSchema`).
-5. ADR-001 (модульный монолит и мультитенантность) и ADR-002 (работа со временем и таймзонами).
+  Contracts["packages/contracts — Zod-схемы и типы"]
+  DB[("PostgreSQL 17")]
+
+  Web -- "same-origin /api (nginx proxy)" --> API
+  Ext -- "X-Api-Key, Idempotency-Key" --> Integrations
+  Integrations -- "webhooks + HMAC-SHA256" --> Ext
+  API --> Repos --> DB
+  Contracts -.-> Web
+  Contracts -.-> API
+  Docs -. "документация и @link" .-> Web
+```
+
+| Приложение | Стек | Назначение |
+| --- | --- | --- |
+| `apps/api` | NestJS 12, Express, Drizzle, PostgreSQL, Zod, Luxon | REST API с префиксом `/api`, фоновая доставка webhooks (этап 9) |
+| `apps/web` | Vite, React 19, TanStack Router/Query, Tailwind CSS, UI SDK | SPA администратора и клиентов, токены дизайн-системы |
+| `apps/docs` | Fumadocs 17 (Next.js 16) | эта документация; источник якорей для TSDoc-ссылок |
+| `apps/mock-external` | NestJS 12 | имитация внешней системы для двустороннего обмена |
+| `packages/contracts` | Zod 4 | единые схемы запросов/ответов, enum-ы, коды ошибок, webhook-контракты |
+
+## Слои API
+
+Запрос проходит слои сверху вниз, каждый отвечает за своё:
+
+1. **HTTP-обвязка (`common`)** — `requestContextMiddleware` (request-id и access-log),
+   глобальный `StandardSchemaValidationPipe` (валидация по схемам из `@booking/contracts`),
+   глобальный `ApiExceptionFilter` (единый формат ошибок), guards (`AuthGuard`,
+   `BusinessMemberGuard` — этап 3).
+2. **Controller** — только разбор параметров (схема через `@Body({ schema })`, `@Query({ schema })`,
+   `@Param({ schema })`), вызов сервиса, возврат DTO. Никакой бизнес-логики и SQL.
+3. **Service** — сценарий использования: открывает транзакцию, загружает данные через репозитории,
+   вызывает чистые доменные функции, пишет аудит и outbox-события, маппит строки БД в DTO.
+4. **Domain (чистые функции)** — расчёт стоимости и разбиение по тарифным сегментам, проверка
+   пересечений и рабочих часов, свободные интервалы, расчёт скидок, статусная модель и переходы,
+   идемпотентность и подпись webhooks. Не зависят от NestJS, Drizzle и БД, поэтому покрываются
+   unit-тестами Vitest.
+5. **Repository (Drizzle)** — запросы к PostgreSQL. Тенантные репозитории всегда фильтруют данные
+   по `business_id` (см. [Мультитенантность](/docs/architecture/multi-tenancy)).
+
+```text
+HTTP → middleware → guards → StandardSchemaValidationPipe → controller → service → domain
+                                                                           ↘ repository → PostgreSQL
+```
+
+## Модули и границы
+
+| Модуль | Ответственность | Этап | Ключевые таблицы |
+| --- | --- | --- | --- |
+| `auth` | OTP-коды (`0000`), сессии, guards, `/api/auth/*` | 3 | `users`, `otp_challenges` |
+| `businesses` | онбординг, бизнес, участники, slug | 4 | `businesses`, `business_members` |
+| `halls` | залы и недельное расписание | 4 | `halls`, `hall_schedules` |
+| `pricing` | тарифные правила, котировка стоимости | 5 | `pricing_rules` |
+| `bookings` | брони, перенос, отмена, доступность, аудит | 6 | `bookings`, `booking_events` |
+| `promos` | промокоды, скидки, списания | 8 | `promo_codes`, `promo_redemptions` |
+| `integrations` | webhook-endpoints, outbox и доставка, входящий API, API-ключи, идемпотентность | 9 | `webhook_endpoints`, `webhook_deliveries`, `api_keys`, `idempotency_keys` |
+
+Правила границ:
+
+- контроллеры и сервисы модуля не обращаются к таблицам другого модуля напрямую — только через
+  экспортируемый сервис или репозиторий этого модуля;
+- общие типы и схемы живут в `packages/contracts`, а не в перекрёстных импортах приложений;
+- циклические зависимости модулей запрещены; общие вычисления выносятся в `common` или в доменные
+  функции;
+- модуль не знает о HTTP-деталях других модулей (Request/Response в сервисы не передаются);
+- `booking_events` пишутся в той же транзакции, что и изменение брони; исходящие webhook-события
+  (этап 9) — через транзакционный outbox в `webhook_deliveries`.
+
+## Общие механизмы API (этап 2)
+
+| Механизм | Где | Назначение |
+| --- | --- | --- |
+| `StandardSchemaValidationPipe` | `main.ts`, `common/validation/validation-exception.factory.ts` | встроенный пайп NestJS 12: валидирует `@Body/@Query/@Param` с `schema` из Zod-контрактов; `exceptionFactory` превращает issues в `DomainError('VALIDATION_FAILED')` |
+| `DomainError` + `HTTP_STATUS_BY_ERROR_CODE` | `common/errors/` | коды ошибок из контрактов и их HTTP-статусы |
+| `ApiExceptionFilter` | `common/errors/api-exception.filter.ts` | единый ответ `{ code, message, details?, requestId }` для доменных, HTTP и неожиданных ошибок |
+| `requestContextMiddleware` | `common/http/request-context.middleware.ts` | `X-Request-Id` (входящий или UUID), заголовок ответа, JSON access-log |
+| `setupOpenApi` | `common/openapi/openapi.ts` | `/api/docs` (Swagger UI), `/api/openapi.json`, `/api/openapi.yaml` вне production; Zod-схемы попадают в OpenAPI через Standard JSON Schema |
+| Модуль времени | `common/time/time.ts` (Luxon) | перевод мгновений в таймзону бизнеса и локального времени в UTC, ISO-день недели, минута суток |
+| Tenant-scope | `common/tenant/`, `modules/businesses/businesses.repository.ts` | `TenantScope`, `TenantScopedRepository`, проверка принадлежности сущности бизнесу |
+
+Подробности формата ошибок, валидации и OpenAPI — в [справочнике API](/docs/api-reference).
+
+## Надёжность и целостность данных
+
+- **Пересечения броней** запрещены на уровне PostgreSQL: exclusion-ограничение
+  `bookings_hall_no_overlap` (`EXCLUDE USING gist (hall_id WITH =, tstzrange(starts_at, ends_at, '[)')
+  WITH &&) WHERE status = 'confirmed'`). Гонки двух одновременных запросов не создадут двойную бронь.
+- **Полуоткрытые интервалы** `[starts_at, ends_at)` позволяют ставить брони вплотную.
+- **Деньги** — только целые числа в копейках; в БД есть CHECK-ограничения на суммы
+  (`total_amount = base_amount - discount_amount`).
+- **Аудит** — `booking_events` для каждого изменения брони.
+- **Транзакционный outbox** (этап 9) — событие и изменение брони фиксируются вместе; воркер доставляет
+  события с ретраями и идемпотентностью.
+- **Идемпотентность входящего API** (этап 9) — таблица `idempotency_keys` с уникальностью
+  `(business_id, key)`.
+
+## Почему монолит и как развивать дальше
+
+Сейчас монолит оправдан: небольшая команда, один прототип, общие транзакции броней, тарифов, промокодов
+и outbox, единая миграционная история.
+
+Путь развития без переписывания:
+
+1. Фоновые задачи (доставка webhooks, напоминания, аналитика) выносятся в отдельный процесс/воркер,
+   работающий с теми же таблицами через `FOR UPDATE SKIP LOCKED`.
+2. Новые функциональные модули (CRM, расписание, клиентская база, финансовый учёт, аналитика,
+   автоматизация) добавляются как отдельные NestJS-модули со своими таблицами и контрактами.
+3. При росте нагрузки модуль можно выделить в отдельный сервис: его границы уже заданы контрактами
+   `packages/contracts` и общением через сервисы, а не через чужие таблицы.
+4. Изоляция данных усиляется политиками RLS или отдельными схемами (см.
+   [Мультитенантность](/docs/architecture/multi-tenancy#evolution)).
+
+## UI-слой
+
+`apps/web` — SPA (Vite + React 19 + TanStack Router + TanStack Query). Страницы собираются из
+базовых компонентов `components/ui` (Tailwind-токены + поведения UI SDK), данные получают через
+`/api` (в production — same-origin через nginx-прокси, поэтому cookie-сессия работает без CORS).
+Типы запросов и ответов импортируются из `@booking/contracts`. Соглашения — в
+[Правилах разработки](/docs/contributing#tailwind-and-ui-sdk).
+
+## Связанные документы
+
+- [Доменная модель](/docs/architecture/domain-model)
+- [Мультитенантность](/docs/architecture/multi-tenancy)
+- [ADR-001 — модульный монолит и мультитенантность](/docs/adr/001-modular-monolith-and-tenancy)
+- [ADR-002 — работа со временем](/docs/adr/002-time-handling)
+- [Справочник API](/docs/api-reference)

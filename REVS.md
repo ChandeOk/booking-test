@@ -125,3 +125,37 @@
   ведения; правило добавлено в `AGENTS.md` (карта репозитория и workflow этапа). Все последующие
   правки пользователя в рамках сессии фиксируются здесь отдельными записями.
 - **Где отражено:** `REVS.md`, `AGENTS.md`.
+
+### 8. Ответы на вопросы по этапу 2 и его реализация (26.12.2026, 09:15–09:27 UTC)
+
+- **Правка пользователя:** «Отлично. Задавай вопросы по след фазе и реализуй». Ответы на вопросы:
+  - схема БД в этапе 2 — **все 15 таблиц сразу**, миграции и seed с тарифами и промокодом;
+  - библиотека таймзон — **Luxon**;
+  - tenant-scope и guard'ы — **заготовки + repo-скоупинг**, полноценные guard'ы в этапе 3;
+  - неизвестные поля во входных DTO — **`z.object()` вырезает лишние ключи** (уточняет запись №6:
+    ранее в ROADMAP было предложено `z.strictObject()` — политика изменена по решению пользователя);
+  - OpenAPI — **JSON `/api/openapi.json` + Swagger UI `/api/docs`** в не-production (дополнительно
+    YAML `/api/openapi.yaml`);
+  - seed — **полный демо-набор**: владелец `+7 900 000-00-01`, «Demo Studio» (`demo-studio`,
+    `Europe/Moscow`), 3 зала (40/25/15 мест), расписание 10:00–22:00 ежедневно, базовые тарифы
+    1500/1200/900 ₽/час, промокод `DEMO10` (−10%, лимит 100), идемпотентный.
+- **Что сделано:**
+  - `packages/contracts`: полный набор Zod-схем (11 файлов) + 16 unit-тестов; политика `z.object()` (strip)
+    зафиксирована в ROADMAP/AGENTS/contributing/api-reference;
+  - Drizzle: 15 таблиц, миграции `0001_core_schema.sql` и `0002_bookings_no_overlap.sql`
+    (exclusion-ограничение `bookings_hall_no_overlap`), идемпотентный seed;
+  - API: `StandardSchemaValidationPipe` + `exceptionFactory`, `DomainError`/`HTTP_STATUS_BY_ERROR_CODE`,
+    `ApiExceptionFilter`, `requestContextMiddleware` (X-Request-Id + JSON access-log), `setupOpenApi`
+    (+ флаг `OPENAPI_ENABLED`, т. к. в Compose `NODE_ENV=production`), модуль времени на Luxon,
+    tenant-scope помощники (`RequestActor`, `TenantScope`, `assertResourceInTenant`,
+    `TenantScopedRepository`), `BusinessesRepository`/`BusinessesModule`; 30 тестов API;
+  - документация Fumadocs: `architecture/overview` (переписан), `architecture/domain-model`,
+    `architecture/multi-tenancy`, `api-reference`, `adr/001-modular-monolith-and-tenancy`,
+    `adr/002-time-handling`, обновления `getting-started`, `contributing`, `index`, заглушки `features/*`
+    и `integrations/*`;
+  - проверки: lint/typecheck/test/build, Docker Compose (`/api/docs`, `/api/openapi.json`,
+    `/api/openapi.yaml`, `X-Request-Id`, JSON-логи), миграции и seed на чистой БД, SQL-проверка
+    exclusion-ограничения и CHECK сумм.
+- **Где отражено:** `ROADMAP.md` (этап 2 отмечен завершённым), `packages/contracts`, `apps/api`,
+  `apps/docs`, `AGENTS.md`, `TIME_LOG.md`, `AI_USAGE.md`, коммит
+  `feat(stage-2): domain model, contracts and API foundation` (`3bf9cdb`).

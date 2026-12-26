@@ -1,4 +1,4 @@
 {
   "title": "ADR",
-  "pages": ["004-tailwind-and-ui-sdk"]
+  "pages": ["001-modular-monolith-and-tenancy", "002-time-handling", "004-tailwind-and-ui-sdk"]
 }

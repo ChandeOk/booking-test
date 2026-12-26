@@ -1,0 +1,24 @@
+---
+title: Исходящие webhooks
+description: События booking.created, booking.updated, booking.cancelled, подпись HMAC-SHA256, ретраи и журнал доставок (этап 9)
+---
+
+Раздел будет наполнен в **этапе 9**. Контракт конверта — `bookingWebhookEventSchema`,
+типы — `webhookEventTypeSchema`, `webhookDeliveryStatusSchema` (`packages/contracts/src/integration.ts`),
+таблицы — `webhook_endpoints`, `webhook_deliveries`.
+
+Планируемое поведение:
+
+- события: `booking.created` (создание), `booking.updated` (перенос), `booking.cancelled` (отмена
+  из любого источника), конверт `{ id, type, occurredAt, businessId, data: { booking } }`;
+- транзакционный outbox: запись в `webhook_deliveries` создаётся в той же транзакции, что и
+  изменение брони;
+- воркер доставки в `apps/api`: выборка `pending`-строк через `FOR UPDATE SKIP LOCKED`, HTTP POST с
+  таймаутом; заголовки `X-Webhook-Id`, `X-Webhook-Timestamp`,
+  `X-Webhook-Signature: sha256=<hex HMAC_SHA256(secret, timestamp + "." + rawBody)>`;
+- ретраи с экспоненциальной задержкой (5 с → 30 с → 2 мин → 10 мин → 30 мин), максимум 6 попыток,
+  затем статус `failed` с возможностью ручной переотправки;
+- админский API: CRUD `webhook-endpoints` (секрет показывается один раз, ротация), журнал
+  `webhook-deliveries` с фильтрами и повторной доставкой.
+
+Входящее направление — [Входящий API](/docs/integrations/incoming-api).

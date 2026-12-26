@@ -1,0 +1,35 @@
+---
+title: Входящий API для внешних систем
+description: Смена статуса и отмена брони внешней системой, X-Api-Key и идемпотентность по Idempotency-Key (этап 9)
+---
+
+Раздел будет наполнен в **этапе 9**. Контракты — `incomingBookingStatusUpdateSchema`,
+`incomingBookingCancelSchema`, `incomingMutationResponseSchema` (`packages/contracts/src/integration.ts`),
+таблицы — `api_keys`, `idempotency_keys`, `booking_events`.
+
+Планируемое поведение:
+
+- аутентификация — заголовок `X-Api-Key` (ключ хранится хешем, отзыв через `revoked_at`); бронь
+  ищется только в бизнесе ключа, иначе `404 BOOKING_NOT_FOUND`; невалидный или отозванный ключ —
+  `401 INVALID_API_KEY`;
+- `PATCH /api/integrations/v1/bookings/:bookingId/status` — перевод `confirmed` → `completed` или
+  `no_show`;
+- `POST /api/integrations/v1/bookings/:bookingId/cancel` — отмена из внешней системы: освобождает
+  слот, заполняет `cancelled_at`, пишет `booking_events` (`actor_type = 'external'`) и событие
+  `booking.cancelled` в outbox;
+- ответ — `incomingMutationResponseSchema` `{ booking, changed }`; `changed = false`, если бронь уже
+  была в целевом статусе (идемпотентный no-op без дубля события);
+- недопустимый переход — `409 INVALID_STATUS_TRANSITION`; конкурентные вызовы защищены транзакцией и
+  блокировкой строки брони (`SELECT ... FOR UPDATE`).
+
+## Идемпотентность [#idempotency]
+
+- Заголовок `Idempotency-Key` обязателен для входящих мутаций (без него — `400 IDEMPOTENCY_KEY_REQUIRED`).
+- Ключ хранится в `idempotency_keys` с уникальностью `(business_id, key)` вместе с хешем тела запроса
+  (`request_hash`), статусом и телом ответа.
+- Повтор с тем же ключом и тем же телом возвращает сохранённый ответ без повторной операции.
+- Тот же ключ с другим телом — `409 IDEMPOTENCY_KEY_REUSED`.
+- Повтор события с новым ключом, когда бронь уже в целевом статусе, — `200` с `changed: false`.
+
+См. также [Исходящие webhooks](/docs/integrations/outgoing-webhooks) и
+[справочник API](/docs/api-reference#errors).

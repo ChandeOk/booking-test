@@ -1,4 +1,4 @@
 {
   "title": "Интеграции",
-  "pages": ["index"]
+  "pages": ["index", "outgoing-webhooks", "incoming-api"]
 }

@@ -1,0 +1,19 @@
+---
+title: Расписание залов
+description: Рабочие дни и время доступности зала в таймзоне бизнеса (этап 4)
+---
+
+Раздел будет наполнен в **этапе 4**. Контракт — `hallScheduleSchema` (`packages/contracts/src/hall.ts`),
+таблица — `hall_schedules`.
+
+Модель расписания:
+
+- 7 дней недели (ISO: 1 = понедельник … 7 = воскресенье), по одному интервалу на день;
+- `isWorking` — рабочий ли; `opensAtMinute`, `closesAtMinute` — минуты от полуночи в таймзоне
+  бизнеса (`0..1440`); для рабочего дня `opens < closes`;
+- у нерабочего дня время игнорируется;
+- значения по умолчанию для нового зала: все дни рабочие, 10:00–22:00 (`DEFAULT_OPENING_MINUTE` = 600,
+  `DEFAULT_CLOSING_MINUTE` = 1320);
+- `GET/PUT /api/businesses/:businessId/halls/:hallId/schedule` — чтение и замена расписания.
+
+Правила интерпретации времени — [ADR-002](/docs/adr/002-time-handling).

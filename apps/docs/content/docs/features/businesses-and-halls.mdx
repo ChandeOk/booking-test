@@ -1,0 +1,23 @@
+---
+title: Бизнес, залы и онбординг
+description: Создание бизнеса, управление залами и публичная ссылка (этап 4)
+---
+
+Раздел будет наполнен в **этапе 4**. Контракты — `packages/contracts/src/business.ts` и
+`hall.ts` (`createBusinessSchema`, `updateBusinessSchema`, `businessSchema`, `businessMembershipSchema`,
+`createHallSchema`, `updateHallSchema`, `hallSchema`, `publicHallSchema`), таблицы — `businesses`,
+`business_members`, `halls`.
+
+Планируемое поведение:
+
+- `POST /api/businesses` — создание бизнеса и членства `owner` в одной транзакции;
+  `slug` уникален (`BUSINESS_SLUG_TAKEN`), таймзона по умолчанию `Europe/Moscow`;
+- `GET /api/businesses/mine` — бизнесы пользователя для переключателя;
+- `GET/PATCH /api/businesses/:businessId` — чтение и изменение названия, slug, таймзоны;
+- CRUD залов: имя уникально в пределах бизнеса (`HALL_NAME_TAKEN`), удаление — деактивация
+  (`is_active = false`); при создании зала создаются расписание по умолчанию и базовое тарифное
+  правило (ставка из `baseHourlyRate` или `DEFAULT_BASE_HOURLY_RATE` = 1500 ₽/час);
+- публичная ссылка — `http://localhost:3001/book/<slug>`;
+- UI: визард онбординга, список залов, настройки бизнеса.
+
+См. также [Расписание](/docs/features/schedule) и [Доменная модель](/docs/architecture/domain-model).

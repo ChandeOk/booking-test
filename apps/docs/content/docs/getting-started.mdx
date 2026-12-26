@@ -79,6 +79,7 @@ Docker Compose использует `${VAR:-default}` и передаёт пер
 | `NODE_ENV` | `development` | режим API |
 | `WEB_ORIGIN` | `http://localhost:3001` | разрешённый origin для CORS API |
 | `TEST_OTP_CODE` | `0000` | тестовый OTP-код (используется с этапа 3) |
+| `OPENAPI_ENABLED` | `true` в примере и compose | публикация OpenAPI (`/api/docs`, `/api/openapi.json`, `/api/openapi.yaml`); по умолчанию выключено при `NODE_ENV=production` |
 | `API_BASE_URL` | `http://localhost:3000` | адрес API для mock-external (в Compose — `http://api:3000`) |
 | `VITE_API_URL` | пусто | origin API для web, если он не совпадает с origin web |
 | `VITE_API_PROXY_TARGET` | `http://localhost:3000` | цель прокси `/api` в dev-сервере Vite |
@@ -90,7 +91,16 @@ Docker Compose использует `${VAR:-default}` и передаёт пер
 - глобальный префикс `/api`;
 - CORS для origin из `WEB_ORIGIN` с поддержкой credentials;
 - graceful shutdown (`enableShutdownHooks`);
-- подключение к PostgreSQL через `pg` Pool и Drizzle ORM (`DatabaseService`).
+- подключение к PostgreSQL через `pg` Pool и Drizzle ORM (`DatabaseService`);
+- `requestContextMiddleware` — `X-Request-Id` (входящий или UUID), заголовок ответа и JSON
+  access-log по каждому запросу;
+- глобальный `StandardSchemaValidationPipe` (Zod-схемы из `@booking/contracts` через `schema` в
+  `@Body`/`@Query`/`@Param`) и `ApiExceptionFilter` — единый конверт ошибок
+  `{ code, message, details?, requestId }`; подробности — в [справочнике API](/docs/api-reference);
+- `setupOpenApi(app)` — Swagger UI на `http://localhost:3000/api/docs`, JSON на `/api/openapi.json`,
+  YAML на `/api/openapi.yaml`; по умолчанию включено вне production и отключено при
+  `NODE_ENV=production`; переменная `OPENAPI_ENABLED=true|false` переопределяет это (в Docker Compose
+  API работает с `NODE_ENV=production`, поэтому там явно задано `OPENAPI_ENABLED=true`).
 
 Запуск вне Docker (при поднятом Postgres):
 
@@ -113,17 +123,37 @@ pnpm --filter @booking/api build   # сборка в apps/api/dist
 
 ## База данных и миграции [#database]
 
-- Схема Drizzle — `apps/api/src/database/schema/index.ts` (таблицы добавляются по этапам; полная
-  доменная модель — в этапе 2).
-- SQL-миграции — `apps/api/drizzle`. Baseline-миграция `0000_baseline.sql` включает расширение
-  `btree_gist` (понадобится для exclusion constraint броней в этапе 6).
+- Схема Drizzle — `apps/api/src/database/schema/*.ts`: 15 таблиц доменной модели (описание и
+  ER-диаграмма — на странице [Доменная модель](/docs/architecture/domain-model)).
+- SQL-миграции — `apps/api/drizzle`:
+  - `0000_baseline.sql` — расширение `btree_gist`;
+  - `0001_core_schema.sql` — таблицы, enum-ы, индексы, внешние ключи и CHECK-ограничения;
+  - `0002_bookings_no_overlap.sql` — exclusion-ограничение `bookings_hall_no_overlap`
+    (подтверждённые брони одного зала не могут пересекаться).
 - Применение миграций: `pnpm db:migrate` (`tsx src/database/run-migrations.ts`) или
-  `node dist/database/migrate.js` в контейнере. Журнал миграций Drizzle хранит в схеме `drizzle`.
-- Генерация новой миграции: `pnpm db:generate` (нужен работающий `drizzle-kit`).
-- Seed: `pnpm db:seed`. На этапе 1 скрипт проверяет подключение к БД и ничего не вставляет; демо-бизнес,
-  залы, расписания, тарифы и промокоды появятся в этапах 2–8.
+  `node dist/database/run-migrations.js` в контейнере (выполняется до старта API). Журнал миграций
+  Drizzle хранит в схеме `drizzle`.
+- Генерация новой миграции: `pnpm db:generate` (нужен `drizzle-kit`); для ручного SQL — `drizzle-kit generate --custom --name <имя>`.
+- Seed: `pnpm db:seed` — идемпотентно создаёт демо-данные (см. ниже).
 
 Локальный запуск скриптов использует `DATABASE_URL` с хостом `localhost`.
+
+## Демо-данные [#demo-data]
+
+`pnpm db:seed` (в контейнере — `node dist/database/run-seed.js`) создаёт:
+
+| Сущность | Значение |
+| --- | --- |
+| Владелец | телефон `+7 900 000-00-01`, имя «Демо-владелец» (вход с OTP `0000` появится в этапе 3) |
+| Бизнес | «Demo Studio», slug `demo-studio`, таймзона `Europe/Moscow` |
+| Залы | «Зал А» — 40 мест, 1500 ₽/час; «Зал Б» — 25 мест, 1200 ₽/час; «Зал В» — 15 мест, 900 ₽/час |
+| Расписание | все 7 дней, 10:00–22:00 |
+| Тарифы | базовое fallback-правило каждого зала: все дни, 00:00–24:00, порог 0 минут |
+| Промокод | `DEMO10` — скидка 10%, лимит 100 использований |
+
+Seed идемпотентен: повторный запуск ничего не дублирует (счётчики вставленных строк равны нулю).
+Константы `DEMO_OWNER_PHONE`, `DEMO_BUSINESS_SLUG`, `DEMO_PROMO_CODE` экспортируются из
+`apps/api/src/database/seed.ts`.
 
 ## Web-приложение [#web]
 

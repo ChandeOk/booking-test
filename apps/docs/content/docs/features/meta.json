@@ -1,4 +1,13 @@
 {
   "title": "Функциональность",
-  "pages": ["index"]
+  "pages": [
+    "index",
+    "auth",
+    "businesses-and-halls",
+    "schedule",
+    "pricing",
+    "booking-rules",
+    "public-booking",
+    "promo-codes"
+  ]
 }

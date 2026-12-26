@@ -1,8 +1,8 @@
-/**
- * Drizzle database schema.
- *
- * Tables are introduced stage by stage according to `ROADMAP.md`; stage 2 defines the full domain model.
- *
- * @remarks See {@link http://localhost:3002/docs/architecture/overview | Architecture overview}.
- */
-export {};
+export * from './bookings';
+export * from './businesses';
+export * from './columns';
+export * from './enums';
+export * from './halls';
+export * from './integrations';
+export * from './pricing';
+export * from './users';

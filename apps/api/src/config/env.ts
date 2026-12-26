@@ -16,6 +16,10 @@ export const envSchema = z.object({
     .string()
     .regex(/^\d{4}$/)
     .default('0000'),
+  OPENAPI_ENABLED: z
+    .enum(['true', 'false'])
+    .transform((flagValue) => flagValue === 'true')
+    .optional(),
 });
 
 /**

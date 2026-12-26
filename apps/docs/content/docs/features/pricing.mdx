@@ -1,0 +1,29 @@
+---
+title: Тарифная сетка и расчёт стоимости
+description: Модель pricing_rules, алгоритм разбиения интервала и расчёта цены, котировка (этап 5)
+---
+
+Раздел будет наполнен в **этапе 5**. Контракты — `packages/contracts/src/pricing.ts` (`pricingRuleSchema`,
+`createPricingRuleSchema`, `updatePricingRuleSchema`, `quoteRequestSchema`, `quoteSegmentSchema`,
+`quoteResponseSchema`), таблица — `pricing_rules`.
+
+Модель правила (`pricing_rules`): зал, день недели (`1–7` или `NULL` — любой), окно времени суток
+`[startsAtMinute, endsAtMinute)` в таймзоне бизнеса, порог длительности `durationFromMinutes`
+(общая длительность брони ≥ порога) и ставка `pricePerHour` в копейках за час. У каждого зала есть
+fallback-правило «базовый тариф»: все дни, 00:00–24:00, порог 0.
+
+## Алгоритм расчёта [#algorithm]
+
+1. Бронь `[startsAt, endsAt)` в таймзоне бизнеса разбивается на сегменты по границам локальных
+   дней и границам всех окнов правил зала.
+2. Для сегмента выбирается правило: зал совпадает; день недели — специфичный важнее «любого»;
+   сегмент покрыт окном правила; `durationFromMinutes ≤ общая длительность брони`; среди подходящих
+   берётся правило с наибольшим `durationFromMinutes`. Если правила нет — `PRICING_RULE_MISSING`.
+3. Стоимость сегмента — `pricePerHour × минуты / 60`; накопление ведётся в точных единицах
+   «копейка × минута», итог `baseAmount` округляется half-up до копейки.
+4. Промокод (этап 8): `discountAmount` и `totalAmount = baseAmount − discountAmount`; поля
+   `discountAmount` и `totalAmount` уже входят в `quoteResponseSchema`.
+
+Эндпоинты: `POST /api/businesses/:businessId/pricing/quote` и публичный
+`POST /api/public/businesses/:slug/pricing/quote`; CRUD правил — в
+[справочнике API](/docs/api-reference). Время — по [ADR-002](/docs/adr/002-time-handling).

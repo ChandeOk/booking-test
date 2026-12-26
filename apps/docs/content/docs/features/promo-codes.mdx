@@ -1,0 +1,26 @@
+---
+title: Промокоды и скидки
+description: Процентные и фиксированные скидки, лимиты, применение при бронировании, перенос и отмена (этап 8)
+---
+
+Раздел будет наполнен в **этапе 8**. Контракты — `packages/contracts/src/promo.ts`
+(`createPromoCodeSchema`, `updatePromoCodeSchema`, `promoCodeSchema`, `promoCodeValueSchema`),
+таблицы — `promo_codes`, `promo_redemptions`.
+
+Планируемое поведение:
+
+- CRUD промокодов бизнеса: код нормализуется (trim + upper-case, `[A-Za-z0-9_-]`, 3–32 символа),
+  уникален в пределах бизнеса; `discountType` — `percent` (1–100) или `fixed` (копейки > 0);
+  `validFrom`/`validTo`, `maxUses`, `minBookingAmount`, `isActive`;
+- применение в админском и публичном создании брони и в котировке (`promoCode?`):
+  проверка активности, срока, лимита и минимальной суммы; лимит списывается атомарно
+  (`used_count + 1 ... where used_count < max_uses`) в транзакции создания брони вместе с записью
+  `promo_redemptions`;
+- расчёт скидки: `percent` — `round half-up(base × percent / 100)`, `fixed` — `min(value, base)`;
+  итог `total = base − discount ≥ 0`; один промокод на бронь;
+- перенос брони: базовая стоимость и скидка пересчитываются с тем же промокодом (срок и лимит
+  повторно не проверяются);
+- отмена: `released_at` заполняется, `used_count` уменьшается атомарно (не ниже 0), код снова
+  доступен в пределах лимита;
+- ошибки: `PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`,
+  `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT`, `PROMO_CODE_INVALID`.

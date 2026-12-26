@@ -1,0 +1,109 @@
+---
+title: Мультитенантность и изоляция данных
+description: Общая база и схема, business_id в тенантных таблицах, tenant-scope в репозиториях, guards и путь к RLS
+---
+
+Платформа обслуживает несколько независимых компаний (тенантов) в одной базе данных. В прототипе
+используется модель **shared database / shared schema**: у всех компаний общие таблицы, а строка
+принадлежит компании через колонку `business_id`.
+
+## Какие таблицы тенантные, а какие глобальные
+
+| Тип | Таблицы | Изоляция |
+| --- | --- | --- |
+| Глобальные | `users`, `otp_challenges` | пользователь один на всю платформу (один телефон — один аккаунт), членство в бизнесах определяется через `business_members` |
+| Тенантные | `businesses`, `business_members`, `halls`, `hall_schedules` (через `hall_id`), `pricing_rules`, `bookings`, `booking_events`, `promo_codes`, `promo_redemptions`, `webhook_endpoints`, `webhook_deliveries`, `api_keys`, `idempotency_keys` | `business_id` в строке (у `hall_schedules` и `promo_redemptions` — через родительскую сущность с `business_id`) |
+
+Публичные маршруты (`/api/public/businesses/:slug/...`) находят бизнес по уникальному `slug` и
+отдают только публичные проекции (название, залы, свободные интервалы, цена) — без персональных
+данных других клиентов. Входящий API интеграций определяет бизнес по API-ключу.
+
+## Поток запроса к тенантным данным [#tenant-scope]
+
+```mermaid
+sequenceDiagram
+  participant UA as Клиент (web / mock-external)
+  participant MW as requestContextMiddleware
+  participant AG as AuthGuard (этап 3)
+  participant BG as BusinessMemberGuard (этап 3)
+  participant C as Controller
+  participant S as Service
+  participant R as Tenant-scoped repository
+  participant DB as PostgreSQL
+
+  UA->>MW: HTTP-запрос с cookie сессии
+  MW->>MW: requestId, X-Request-Id, access-log
+  MW->>AG: request
+  AG->>AG: проверка сессии → request.actor { userId, phone }
+  AG->>BG: request.actor
+  BG->>R: isMember(businessId из пути, userId)
+  R->>DB: SELECT ... WHERE business_id = $1 AND user_id = $2
+  DB-->>BG: есть / нет членства
+  alt членство есть
+    BG->>C: request.tenantScope = { businessId, userId }
+    C->>S: DTO (Zod) + tenantScope
+    S->>R: запрос с businessId из tenantScope
+    R->>DB: WHERE business_id = $1 ...
+  else нет членства или чужой бизнес
+    BG-->>UA: 404 BUSINESS_NOT_FOUND (не раскрываем существование)
+  end
+```
+
+Правила:
+
+1. `businessId` берётся только из проверенного `tenantScope` (или из API-ключа интеграции), никогда —
+   из тела запроса или произвольного query-параметра.
+2. Каждый запрос к тенантной таблице содержит условие `business_id = ...`; для дочерних сущностей
+   (`hall_schedules`, `pricing_rules`, `booking_events`, `promo_redemptions`, `webhook_deliveries`)
+   — условие по `business_id` родителя или проверка после загрузки.
+3. Если сущность загружена по id и принадлежит другому бизнесу, сервер отвечает `NOT_FOUND`
+   (код `NOT_FOUND` / `BUSINESS_NOT_FOUND`), а не `403`: так не раскрывается существование чужих
+   записей.
+4. Клиентские маршруты (`/api/me/...`) фильтруют данные по `client_user_id = userId` текущей сессии;
+   чужая бронь для клиента выглядит как `BOOKING_NOT_FOUND`.
+5. Публичные ответы не содержат телефонов и имён других клиентов; админские ответы по броням
+   доступны только участникам бизнеса.
+
+## Что уже есть в коде (этап 2)
+
+| Компонент | Файл | Назначение |
+| --- | --- | --- |
+| `RequestActor`, `TenantScope` | `apps/api/src/common/tenant/tenant-scope.ts` | типы актора (сессия) и тенантного контекста (`businessId`, `userId`) |
+| `assertResourceInTenant(scopeBusinessId, entityBusinessId)` | `apps/api/src/common/tenant/tenant-scope.ts` | бросает `DomainError('NOT_FOUND')`, если сущность вне скоупа |
+| `TenantScopedRepository` | `apps/api/src/common/tenant/tenant-scoped.repository.ts` | базовый класс репозитория одного бизнеса: `scopeBusinessId`, `assertEntityInTenant` |
+| `RequestWithContext` | `apps/api/src/common/http/request-with-context.ts` | `requestId` и `tenantScope` на Express-запросе |
+| `BusinessesRepository` | `apps/api/src/modules/businesses/businesses.repository.ts` | tenant-scoped чтения: `isMember(businessId, userId)`, `listMembershipsForUser(userId)` |
+
+Unit-тесты этапа 2: `tenant-scope.spec.ts` (доступ к своему бизнесу и `NOT_FOUND` для чужого).
+
+**Заготовки guard'ов:** цепочка `AuthGuard` (сессия → `request.actor`) →
+`BusinessMemberGuard` (`BusinessesRepository.isMember` → `request.tenantScope` или
+`404 BUSINESS_NOT_FOUND`) реализуется и подключается в **этапе 3**, когда появятся сессии; в
+этапе 2 для неё подготовлены типы, middleware request-id и tenant-scoped репозиторий. До этапа 3
+тенантных HTTP-эндпоинтов в API нет (только `GET /api/health`).
+
+## Почему общая БД и общая схема
+
+- **Простота и скорость прототипа.** Один набор миграций, одна строка подключения, простой локальный
+  запуск через Docker Compose.
+- **Транзакционная целостность.** Бронь, тариф, промокод, аудит и outbox меняются в одной транзакции
+  PostgreSQL; exclusion-ограничение броней работает без распределённых транзакций.
+- **Изоляция обеспечивается дисциплиной кода и тестами.** Tenant-scope обязателен в каждом
+  репозитории и сервисе; негативные сценарии (чужой `businessId`, чужая бронь, клиент на админском
+  маршруте) проверяются в этапе 10 и покрываются тестами по мере появления эндпоинтов.
+
+## Путь развития [#evolution]
+
+1. **Сейчас (прототип):** общая схема, `business_id` в строках, tenant-scope в репозиториях,
+   проверка членства в guard.
+2. **Усиление на уровне БД:** включить Row-Level Security для тенантных таблиц и выставлять
+   `SET LOCAL app.business_id = ...` в начале каждой транзакции (обёртка в `DatabaseService`).
+   Политики RLS станут страховкой на случай забытого условия в запросе; коду при этом всё равно
+   нужно передавать контекст.
+3. **Крупные тенанты:** вынос в отдельную схему или базу (schema-per-tenant / database-per-tenant)
+   с маршрутизацией подключения по `businessId`; контракты и сервисы при этом не меняются.
+4. **Выделение сервисов:** если модуль (например, интеграции или бронирования) выносится в отдельный
+   сервис, его API принимает `businessId` только из доверенного контекста (токен/подписанный
+   заголовок), а таблицы остаются за сервисом-владельцем.
+
+См. также [ADR-001](/docs/adr/001-modular-monolith-and-tenancy).

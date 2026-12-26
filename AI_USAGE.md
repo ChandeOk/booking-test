@@ -73,3 +73,57 @@
   скиллов и запуск через Docker Compose согласованы с пользователем до реализации этапа 1.
 - Не выполнял необратимых операций вне репозитория, кроме настройки rootless Docker и установки
   статического бинарника `slirp4netns` в `~/.local/bin` (для проверки Docker Compose).
+
+### Этап 2 «Архитектура, доменная модель и контракты» — завершён 26.12.2026
+
+Согласованные с пользователем решения: все 15 таблиц схемы сразу; Luxon для таймзон; заготовки guard'ов и
+repo-скоупинг (реальные guard'ы — в этапе 3); `z.object()` вырезает неизвестные ключи во входных DTO
+(вместо предложенного ранее `z.strictObject()`); OpenAPI — JSON + Swagger UI вне production; полный
+демо-набор в seed.
+
+Что делегировано ИИ:
+
+- сверка с актуальной документацией и установленными пакетами: `@nestjs/common` 12.7.6
+  (`StandardSchemaValidationPipe`), `@nestjs/swagger` 12.2.0 (нативная конвертация Zod-схем через
+  `~standard.jsonSchema`), документация NestJS (validation, openapi), Luxon 3.7.2;
+- `packages/contracts`: 11 файлов Zod-схем (`common`, `errors`, `enums`, `auth`, `business`, `hall`,
+  `pricing`, `booking`, `promo`, `integration`, `health`) и 16 unit-тестов;
+- Drizzle-схема 15 таблиц, миграции `0001_core_schema.sql` (сгенерирована `drizzle-kit generate`) и
+  `0002_bookings_no_overlap.sql` (exclusion-ограничение), идемпотентный seed демо-данных;
+- общие механизмы API: `StandardSchemaValidationPipe` + `exceptionFactory`, `DomainError` и
+  `HTTP_STATUS_BY_ERROR_CODE`, `ApiExceptionFilter`, `requestContextMiddleware` (request-id + JSON
+  access-log), `setupOpenApi` + флаг `OPENAPI_ENABLED`, модуль времени на Luxon, tenant-scope помощники,
+  `BusinessesRepository`/`BusinessesModule`;
+- документация Fumadocs: `architecture/overview`, `domain-model`, `multi-tenancy`, `api-reference`,
+  `adr/001-modular-monolith-and-tenancy`, `adr/002-time-handling`, обновления `getting-started`
+  (`#demo-data`), `contributing` (`#api-conventions`), `index` + заглушки будущих страниц `features/*`,
+  `integrations/*` для валидности TSDoc-ссылок;
+- тесты: 30 в `apps/api` (env, коды ошибок, `exceptionFactory`, tenant-scope, время/Luxon DST, общие
+  API-механизмы через `@nestjs/testing` + supertest, включая OpenAPI), 16 в `packages/contracts`.
+
+Что проверялось:
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test` (30 + 16 + 3), `pnpm build` — зелёные;
+- `docker compose up --build`: `api` healthy; `curl /api/health` → 200 с `X-Request-Id` (входящий id
+  возвращается в заголовке), JSON access-log в логах; `/api/docs` → 200 HTML, `/api/openapi.json` и
+  `/api/openapi.yaml` → 200 (OpenAPI 3.0.0, путь `/api/health`, security-схема `integration-api-key`);
+- миграции и seed на чистой БД `booking_fresh`: 15 таблиц, 3 миграции, seed вставил 1 пользователя,
+  1 бизнес, 1 членство, 3 зала, 21 день расписания, 3 тарифных правила, 1 промокод; повторный запуск —
+  нулевые счётчики; после проверки БД удалена;
+- SQL-проверка exclusion-ограничения: две смежные брони вставляются, пересекающаяся —
+  `ERROR: conflicting key value violates exclusion constraint "bookings_hall_no_overlap"`, после отмены
+  первой пересекающаяся вставляется; неверная сумма отклоняется `bookings_amounts_check`;
+- все якоря TSDoc (`#money`, `#tenant-scope`, `#evolution`, `#idempotency`, `#algorithm`, `#demo-data`,
+  `#errors`, `#validation`, `#request-id`, `#openapi`, `#contracts`) найдены в собранных страницах
+  документации (локально и в compose).
+
+Проблемы, найденные и исправленные в ходе проверки:
+
+| Проблема                                                                                                                          | Причина                                                                                           | Исправление                                                                                                                                  |
+| --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/api/docs`, `/api/openapi.json` в compose возвращали 404                                                                         | API в Compose работает с `NODE_ENV=production`, при котором OpenAPI отключён                      | добавлен флаг `OPENAPI_ENABLED` (по умолчанию включён вне production); в `docker-compose.yml` задано `OPENAPI_ENABLED=true`; покрыто тестами |
+| `businessTimeToUtc` давал `02:00Z` вместо `01:00Z` для 03:00 в день перехода DST (`Europe/Berlin`)                                | прибавление минут к началу суток — арифметика абсолютного времени, а не настенное локальное время | реализация переведена на `set({ hour, minute })` в таймзоне бизнеса; DST-тест проходит                                                       |
+| Biome `correctness/useHookAtTopLevel` ругался на `app.useGlobalPipes(...)` и `app.useGlobalFilters(...)` в `apps/api/src/main.ts` | правило React-домена принимает вызовы `use[A-Z]*` за хуки                                         | добавлен `overrides` в `biome.json`: для `apps/api/**` и `apps/mock-external/**` правило отключено                                           |
+| У заголовка «Контракты (`@booking/contracts`)» не было якоря `#contracts`                                                         | автослаг не совпал с TSDoc-ссылкой                                                                | добавлен явный якорь `[#contracts]`, проверено в собранном HTML                                                                              |
+| `pnpm install` заблокировал build-script `@scarf/scarf`                                                                           | телеметрический скрипт зависимости swagger-ui-dist                                                | скрипт отклонён (`allowBuilds: "@scarf/scarf": false`)                                                                                       |
+| TypeScript: `possibly undefined` в `superRefine` контрактов                                                                       | сужение optional-полей через булеву переменную не срабатывает                                     | проверки переписаны на прямые `!== undefined`                                                                                                |

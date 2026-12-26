@@ -1,0 +1,295 @@
+---
+title: Доменная модель
+description: ER-диаграмма, описание 15 сущностей, enum-ы, инварианты, деньги и таймзоны
+---
+
+Доменная модель зафиксирована в `packages/contracts` (Zod-схемы и типы) и в Drizzle-схеме
+`apps/api/src/database/schema` (15 таблиц). Миграции: `0001_core_schema.sql` (таблицы, enum-ы,
+индексы, CHECK- и FK-ограничения) и `0002_bookings_no_overlap.sql` (exclusion-ограничение броней).
+
+## ER-диаграмма
+
+```mermaid
+erDiagram
+  USERS ||--o{ BUSINESSES : "owner_user_id"
+  USERS ||--o{ BUSINESS_MEMBERS : "user_id"
+  BUSINESSES ||--o{ BUSINESS_MEMBERS : "business_id"
+  BUSINESSES ||--o{ HALLS : "business_id"
+  HALLS ||--o{ HALL_SCHEDULES : "hall_id (7 дней)"
+  BUSINESSES ||--o{ PRICING_RULES : "business_id"
+  HALLS ||--o{ PRICING_RULES : "hall_id"
+  BUSINESSES ||--o{ BOOKINGS : "business_id"
+  HALLS ||--o{ BOOKINGS : "hall_id"
+  USERS ||--o{ BOOKINGS : "client_user_id / created_by_user_id"
+  BUSINESSES ||--o{ BOOKING_EVENTS : "business_id"
+  BOOKINGS ||--o{ BOOKING_EVENTS : "booking_id"
+  BUSINESSES ||--o{ PROMO_CODES : "business_id"
+  PROMO_CODES ||--o{ PROMO_REDEMPTIONS : "promo_code_id"
+  BOOKINGS ||--o| PROMO_REDEMPTIONS : "booking_id"
+  PROMO_CODES ||--o{ BOOKINGS : "promo_code_id"
+  BUSINESSES ||--o{ WEBHOOK_ENDPOINTS : "business_id"
+  WEBHOOK_ENDPOINTS ||--o{ WEBHOOK_DELIVERIES : "endpoint_id"
+  BUSINESSES ||--o{ WEBHOOK_DELIVERIES : "business_id"
+  BUSINESSES ||--o{ API_KEYS : "business_id"
+  BUSINESSES ||--o{ IDEMPOTENCY_KEYS : "business_id"
+  USERS {
+    uuid id PK
+    text phone UK
+    text name
+  }
+  OTP_CHALLENGES {
+    uuid id PK
+    text phone "логическая связь с users.phone"
+    text code_hash
+    timestamptz expires_at
+    int attempts
+    timestamptz consumed_at
+  }
+  BUSINESSES {
+    uuid id PK
+    text name
+    text slug UK
+    text timezone
+    uuid owner_user_id FK
+  }
+  BUSINESS_MEMBERS {
+    uuid id PK
+    uuid business_id FK
+    uuid user_id FK
+    enum role
+  }
+  HALLS {
+    uuid id PK
+    uuid business_id FK
+    text name
+    int capacity
+    int sort_order
+    bool is_active
+  }
+  HALL_SCHEDULES {
+    uuid id PK
+    uuid hall_id FK
+    smallint day_of_week
+    bool is_working
+    int opens_at_minute
+    int closes_at_minute
+  }
+  PRICING_RULES {
+    uuid id PK
+    uuid business_id FK
+    uuid hall_id FK
+    smallint day_of_week
+    int starts_at_minute
+    int ends_at_minute
+    int duration_from_minutes
+    int price_per_hour
+  }
+  BOOKINGS {
+    uuid id PK
+    uuid business_id FK
+    uuid hall_id FK
+    uuid client_user_id FK
+    timestamptz starts_at
+    timestamptz ends_at
+    enum status
+    enum source
+    int base_amount
+    int discount_amount
+    int total_amount
+    int version
+  }
+  BOOKING_EVENTS {
+    uuid id PK
+    uuid business_id FK
+    uuid booking_id FK
+    enum type
+    enum actor_type
+    jsonb payload
+  }
+  PROMO_CODES {
+    uuid id PK
+    uuid business_id FK
+    text code
+    enum discount_type
+    int discount_value
+    int used_count
+    int max_uses
+  }
+  PROMO_REDEMPTIONS {
+    uuid id PK
+    uuid promo_code_id FK
+    uuid booking_id FK
+    int discount_amount
+    timestamptz released_at
+  }
+  WEBHOOK_ENDPOINTS {
+    uuid id PK
+    uuid business_id FK
+    text url
+    text secret
+    jsonb events
+  }
+  WEBHOOK_DELIVERIES {
+    uuid id PK
+    uuid endpoint_id FK
+    uuid business_id FK
+    uuid event_id UK
+    enum event_type
+    enum status
+    int attempts
+  }
+  API_KEYS {
+    uuid id PK
+    uuid business_id FK
+    text key_prefix
+    text key_hash UK
+    timestamptz revoked_at
+  }
+  IDEMPOTENCY_KEYS {
+    uuid id PK
+    uuid business_id FK
+    text key
+    text request_hash
+    int response_status
+    jsonb response_body
+  }
+```
+
+## Группы сущностей
+
+### Пользователи (глобальные)
+
+| Таблица | Назначение | Ключевые поля и ограничения |
+| --- | --- | --- |
+| `users` | пользователь платформы (администратор или клиент) | `phone` уникален, формат `+7XXXXXXXXXX`; `name` опционален; не принадлежит бизнесу |
+| `otp_challenges` | запросы кода подтверждения | `phone`, `code_hash` (код хранится хешем), `expires_at`, `attempts`, `consumed_at`; индекс `(phone, created_at)`. Связь с `users` логическая по телефону (пользователь создаётся после успешной проверки кода на этапе 3) |
+
+### Тенант и доступ
+
+| Таблица | Назначение | Ключевые поля и ограничения |
+| --- | --- | --- |
+| `businesses` | компания-арендодатель (тенант) | `slug` уникален (публичная ссылка `/book/<slug>`), `timezone` — IANA-зона (по умолчанию `Europe/Moscow`), `owner_user_id → users` |
+| `business_members` | членство пользователя в бизнесе | уникально `(business_id, user_id)`; роль `owner` или `admin` (владелец создаётся при создании бизнеса); индекс по `user_id` |
+
+### Залы и расписание
+
+| Таблица | Назначение | Ключевые поля и ограничения |
+| --- | --- | --- |
+| `halls` | зал бизнеса | имя уникально внутри бизнеса `(business_id, name)`; `capacity > 0` или `NULL`; удаление мягкое — `is_active = false`; `sort_order` |
+| `hall_schedules` | рабочие часы зала по дням недели | уникально `(hall_id, day_of_week)`; `day_of_week` 1–7 (1 = понедельник); `opens_at_minute`, `closes_at_minute` в минутах от полуночи в таймзоне бизнеса (0–1440); для рабочего дня `opens < closes`; один интервал на день |
+
+### Тарифы
+
+| Таблица | Назначение | Ключевые поля и ограничения |
+| --- | --- | --- |
+| `pricing_rules` | тарифное правило зала | `day_of_week` 1–7 или `NULL` (любой день); `starts_at_minute < ends_at_minute` в пределах 0–1440; `duration_from_minutes` 0–1440 — порог общей длительности брони; `price_per_hour ≥ 0` в копейках; индексы по `hall_id`, `business_id`. У каждого зала есть fallback-правило: все дни, 00:00–24:00, порог 0 |
+
+### Брони и аудит
+
+| Таблица | Назначение | Ключевые поля и ограничения |
+| --- | --- | --- |
+| `bookings` | бронирование зала на интервал `[starts_at, ends_at)` | `status`: `confirmed`, `completed`, `cancelled`, `no_show`; `source`: `admin`, `public`, `external`; `client_user_id`, `created_by_user_id → users` (nullable); `client_name`, `client_phone`; `base_amount`, `discount_amount`, `total_amount` в копейках с CHECK `total = base − discount ≥ 0`; `promo_code_id → promo_codes` (nullable); `version` — оптимистичная блокировка; `cancelled_at`; индексы `(hall_id, starts_at)`, `(business_id, starts_at)`, `(client_user_id, starts_at)` |
+| `booking_events` | аудит изменений брони | `type`: `created`, `updated`, `cancelled`, `status_changed`; `actor_type`: `admin`, `client`, `system`, `external`; `actor_user_id`; `payload jsonb`; пишется в той же транзакции, что и изменение брони |
+
+Ограничение целостности броней в PostgreSQL:
+
+```sql
+ALTER TABLE bookings
+  ADD CONSTRAINT bookings_hall_no_overlap
+  EXCLUDE USING gist (
+    hall_id WITH =,
+    tstzrange(starts_at, ends_at, '[)') WITH &&
+  )
+  WHERE (status = 'confirmed');
+```
+
+Только `confirmed`-брони занимают слот; касание границ (`ends_at = starts_at` следующей брони)
+допустимо; перенос — это `UPDATE` той же строки, поэтому ограничение проверяется автоматически;
+отмена переводит статус в `cancelled` и слот освобождается.
+
+### Промокоды
+
+| Таблица | Назначение | Ключевые поля и ограничения |
+| --- | --- | --- |
+| `promo_codes` | промокод бизнеса | `code` уникален в пределах бизнеса в нормализованном виде (trim + upper-case); `discount_type`: `percent` (1–100) или `fixed` (> 0 копеек); `valid_from`/`valid_to` (`valid_from < valid_to`, если заданы); `max_uses`, `used_count ≥ 0`; `min_booking_amount`; `is_active` |
+| `promo_redemptions` | факт применения промокода к брони | `booking_id` уникален (один промокод на бронь); `discount_amount ≥ 0`; `released_at` заполняется при отмене брони (лимит возвращается) |
+
+Политики: при переносе брони базовая стоимость и скидка пересчитываются (для `percent` — от новой
+базы, для `fixed` — `min(value, base)`), срок и лимит повторно не проверяются; при отмене брони
+`released_at` заполняется и `used_count` уменьшается атомарно.
+
+### Интеграции
+
+| Таблица | Назначение | Ключевые поля и ограничения |
+| --- | --- | --- |
+| `webhook_endpoints` | подписанный получатель событий бизнеса | `url`, `secret` (HMAC-SHA256), `events` — подмножество `booking.created`, `booking.updated`, `booking.cancelled`, `is_active` |
+| `webhook_deliveries` | транзакционный outbox и журнал доставок | `event_id` уникален; `event_type`, `payload jsonb`, `status`: `pending`, `delivered`, `failed`; `attempts ≥ 0`, `next_attempt_at` (индекс `(status, next_attempt_at)`), `last_response_status`, `last_error`, `delivered_at` |
+| `api_keys` | ключи входящего API (`X-Api-Key`) | `key_hash` уникален (хранится только хеш), `key_prefix` для отображения, `last_used_at`, `revoked_at` |
+| `idempotency_keys` | идемпотентность входящих мутаций | уникально `(business_id, key)`; `request_hash` (тот же ключ с другим телом — `409 IDEMPOTENCY_KEY_REUSED`), `response_status`, `response_body jsonb` |
+
+## Enum-ы
+
+| Enum БД | Значения | Контракт (`@booking/contracts`) |
+| --- | --- | --- |
+| `business_member_role` | `owner`, `admin` | `businessMemberRoleSchema` |
+| `booking_status` | `confirmed`, `completed`, `cancelled`, `no_show` | `bookingStatusSchema` |
+| `booking_source` | `admin`, `public`, `external` | `bookingSourceSchema` |
+| `booking_event_type` | `created`, `updated`, `cancelled`, `status_changed` | `bookingEventTypeSchema` |
+| `actor_type` | `admin`, `client`, `system`, `external` | `actorTypeSchema` |
+| `discount_type` | `percent`, `fixed` | `discountTypeSchema` |
+| `webhook_event_type` | `booking.created`, `booking.updated`, `booking.cancelled` | `webhookEventTypeSchema` |
+| `webhook_delivery_status` | `pending`, `delivered`, `failed` | `webhookDeliveryStatusSchema` |
+
+## Ключевые инварианты
+
+1. **Тенантность.** Все таблицы, кроме `users` и `otp_challenges`, содержат `business_id` и
+   фильтруются по нему (см. [Мультитенантность](/docs/architecture/multi-tenancy)).
+2. **Владение.** `owner_user_id` бизнеса — пользователь с членством `owner`; создание бизнеса
+   добавляет оба факта в одной транзакции (этап 4).
+3. **Рабочие часы.** Бронь должна целиком входить в рабочий интервал дня недели зала в таймзоне
+   бизнеса; в закрытый день бронировать нельзя (этап 6).
+4. **Пересечения.** Две `confirmed`-брони одного зала не пересекаются — гарантируется exclusion-
+   ограничением; сервис дополнительно проверяет и отдаёт `409 BOOKING_SLOT_TAKEN`.
+5. **Длительность.** От 30 минут до 24 часов (`MIN_BOOKING_DURATION_MINUTES`,
+   `MAX_BOOKING_DURATION_MINUTES`), `starts_at < ends_at`.
+6. **Статусы.** `cancelled`, `completed`, `no_show` терминальны; перенос и отмена — только для
+   `confirmed`; отмена клиентом — только до начала брони.
+7. **Стоимость.** `total_amount = base_amount − discount_amount ≥ 0`; базовая стоимость считается
+   разбиением интервала по тарифным сегментам с округлением half-up до копейки (этап 5).
+8. **Промокоды.** Один промокод на бронь; лимит списывается атомарно в транзакции создания брони;
+   отмена возвращает использование (этап 8).
+9. **Интеграции.** Исходящие события пишутся в outbox в той же транзакции, что и изменение брони;
+   входящие мутации требуют `Idempotency-Key` и защищены от дублей (этап 9).
+
+## Деньги и суммы [#money]
+
+- Все суммы — **целые числа в минимальных единицах** (копейки для RUB). Дробных чисел и `numeric`
+  в прототипе нет: это исключает ошибки округления.
+- Контракты: `minorUnitsSchema` (≥ 0), `positiveMinorUnitsSchema` (> 0). Формат: `150000` = 1500.00 ₽.
+- `price_per_hour` — копейки за час; при расчёте промежуточные значения накапливаются в точных
+  единицах «копейка × минута», итог округляется half-up до копейки (этап 5).
+- Скидка: `percent` — `round half-up(base × percent / 100)`, `fixed` — `min(value, base)`; итог не ниже 0.
+
+## Время и таймзоны
+
+- В БД все моменты времени — `timestamptz`, драйвер возвращает `Date` (UTC).
+- Расписания (`opens_at_minute`, `closes_at_minute`) и тарифы (`starts_at_minute`, `ends_at_minute`)
+  задаются минутами от локальной полуночи в IANA-таймзоне бизнеса (`businesses.timezone`).
+- В API моменты передаются строками ISO-8601 с `Z` или числовым смещением (`isoDateTimeSchema`).
+- Расчёты — через Luxon (`apps/api/src/common/time/time.ts`), см. [ADR-002](/docs/adr/002-time-handling).
+
+## Глоссарий
+
+| Термин | Значение |
+| --- | --- |
+| `business` | компания-арендодатель, тенант платформы |
+| `hall` | арендуемое помещение (зал) |
+| `slot` | интервал времени зала: свободный или занятый |
+| `booking` | бронирование зала на `[startsAt, endsAt)` |
+| `pricingRule` | тарифное правило: зал, день недели, интервал суток, порог длительности, ставка |
+| `promoCode` | промокод со скидкой (процент или фиксированная сумма) |
+| `webhookDelivery` | запись outbox/журнала доставки исходящего события |
+| `businessMember` | участник бизнеса с ролью `owner` или `admin` |
+
+Схемы и TSDoc контрактов — `packages/contracts/src/*.ts`; Drizzle-таблицы —
+`apps/api/src/database/schema/*.ts`.

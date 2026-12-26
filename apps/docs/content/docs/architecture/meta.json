@@ -1,4 +1,4 @@
 {
   "title": "Архитектура",
-  "pages": ["overview"]
+  "pages": ["overview", "domain-model", "multi-tenancy"]
 }

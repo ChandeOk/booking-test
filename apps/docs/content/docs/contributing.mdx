@@ -58,8 +58,9 @@ description: Скиллы, обязательные правила кода, TSD
      `packages/contracts` (или локальными env-схемами приложения); в контроллерах —
      встроенный `StandardSchemaValidationPipe` из `@nestjs/common` 12: схема передаётся через
      `@Body({ schema })`, `@Query({ schema })`, `@Param({ schema })`, собственный `ZodValidationPipe`
-     не пишется; входные DTO — `z.strictObject()` (лишние ключи отклоняются), для path/query —
-     `z.coerce.*`; подробности: https://docs.nestjs.com/application/validation;
+     не пишется; входные DTO — `z.object()` (неизвестные ключи вырезаются; `z.strictObject()`
+     берётся только для схемы, где лишние поля должны отклоняться), для path/query — `z.coerce.*`;
+     подробности: https://docs.nestjs.com/application/validation;
    - любой запрос к тенантным данным скоупится по `business_id` и проверяет membership;
    - код, имена, TSDoc, комментарии — на английском; UI и документация — на русском;
    - комментарии в коде — только там, где без них легко ошибиться (причина, обход бага, trade-off);
@@ -112,7 +113,15 @@ export function calculateBookingPrice(bookingInterval, pricingRules) {
 | --- | --- |
 | `apps/api/src/config/env.ts` | `/docs/getting-started#environment` |
 | `apps/api/src/health/*`, `packages/contracts/src/health.ts` | `/docs/getting-started#health-check` |
-| `apps/api/src/database/*` | `/docs/getting-started#database`, `/docs/architecture/overview` |
+| `apps/api/src/database/*`, `apps/api/src/database/schema/*` | `/docs/getting-started#database`, `/docs/architecture/domain-model`, `/docs/adr/002-time-handling` |
+| `apps/api/src/database/seed.ts` | `/docs/getting-started#demo-data` |
+| `apps/api/src/common/errors/*` | `/docs/api-reference#errors` |
+| `apps/api/src/common/validation/*` | `/docs/api-reference#validation` |
+| `apps/api/src/common/http/*` | `/docs/api-reference#request-id` |
+| `apps/api/src/common/openapi/*` | `/docs/api-reference#openapi` |
+| `apps/api/src/common/tenant/*`, `apps/api/src/modules/businesses/*` | `/docs/architecture/multi-tenancy#tenant-scope` |
+| `apps/api/src/common/time/*` | `/docs/adr/002-time-handling` |
+| `packages/contracts/src/*` | `/docs/api-reference#contracts` (таблица контрактов), `/docs/architecture/domain-model` |
 | `apps/mock-external/**` | `/docs/getting-started#mock-external` |
 | `apps/web/src/components/ui/**` | `/docs/contributing#tailwind-and-ui-sdk` |
 | `apps/web/src/lib/*`, `apps/web/src/router.tsx`, маршруты | `/docs/contributing#frontend-conventions` |
@@ -120,6 +129,31 @@ export function calculateBookingPrice(bookingInterval, pricingRules) {
 Для стабильных якорей используйте явный идентификатор заголовка: `## Заголовок [#health-check]`.
 Ссылки `@link` должны вести на существующие страницы и якоря; при переносе раздела — обновляйте
 TSDoc в том же коммите.
+
+## Соглашения API [#api-conventions]
+
+Полные правила и таблицы — в [справочнике API](/docs/api-reference); кратко:
+
+- **Валидация** — только встроенный `StandardSchemaValidationPipe` NestJS 12: схема из
+  `@booking/contracts` передаётся в `@Body({ schema })`, `@Query({ schema })`, `@Param({ schema })`.
+  Входные DTO — `z.object()` (лишние ключи вырезаются), для `@Param`/`@Query` — `z.coerce.*`.
+  Собственный `ZodValidationPipe` не пишется.
+- **Ошибки** — бросайте `DomainError(code, message, details?)` из
+  `apps/api/src/common/errors/domain-error.ts`; код берётся из `ERROR_CODES` (`@booking/contracts`),
+  HTTP-статус — из `HTTP_STATUS_BY_ERROR_CODE`. Неожиданные ошибки не пробрасывайте наружу — их
+  ловит `ApiExceptionFilter` и возвращает `500 INTERNAL_ERROR` без деталей.
+- **Конверт ошибки** — `{ code, message, details?, requestId }` (`apiErrorSchema`); для валидации
+  `details` — массив `{ path, message }` с путём через точку.
+- **Request id** — `requestContextMiddleware` назначает `request.requestId`, дублирует его в
+  заголовок `X-Request-Id` и пишет JSON access-log; в контроллерах используйте `request.requestId`
+  только для логов, в ответ клиенту его добавляет фильтр.
+- **Тенантность** — `businessId` берётся только из `request.tenantScope` (заполняет guard) или из
+  API-ключа; репозитории фильтруют по `business_id`, чужой ресурс — `NOT_FOUND`.
+- **Время** — только через `apps/api/src/common/time/time.ts` (Luxon): хранение UTC, расписания и
+  тарифы в таймзоне бизнеса; см. [ADR-002](/docs/adr/002-time-handling).
+- **OpenAPI** — `@nestjs/swagger` 12 автоматически описывает эндпоинты с `schema` в
+  параметр-декораторах (Zod 4.2+ → `~standard.jsonSchema`); Swagger UI `/api/docs` и
+  `/api/openapi.json` доступны вне production.
 
 ## Tailwind и UI SDK [#tailwind-and-ui-sdk]
 
