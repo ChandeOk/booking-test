@@ -1,4 +1,8 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { RateLimitGuard } from './common/security/rate-limit.guard';
+import { RateLimitStore } from './common/security/rate-limit.store';
+import { RequestOriginGuard } from './common/security/request-origin.guard';
 import { DatabaseModule } from './database/database.module';
 import { HealthModule } from './health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -25,6 +29,11 @@ import { PromoCodesModule } from './modules/promo-codes/promo-codes.module';
     PricingModule,
     BookingsModule,
     IntegrationsModule,
+  ],
+  providers: [
+    RateLimitStore,
+    { provide: APP_GUARD, useClass: RequestOriginGuard },
+    { provide: APP_GUARD, useClass: RateLimitGuard },
   ],
 })
 export class AppModule {}

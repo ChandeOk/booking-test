@@ -45,7 +45,7 @@ export function TabsTab({ className, ...tabProps }: ComponentProps<typeof UiTabs
     <UiTabsTab
       {...tabProps}
       className={mergeClassName(
-        'rounded-control px-md py-1.5 text-sm font-medium text-muted-foreground transition-colors duration-200 hover:text-foreground data-selected:bg-card data-selected:text-foreground data-selected:shadow-sm data-disabled:cursor-not-allowed data-disabled:opacity-50',
+        'min-h-11 rounded-control px-md py-1.5 text-sm font-medium text-muted-foreground transition-colors duration-200 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-selected:bg-card data-selected:text-foreground data-selected:shadow-sm data-disabled:cursor-not-allowed data-disabled:opacity-50 sm:min-h-0',
         className,
       )}
     />

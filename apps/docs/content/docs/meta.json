@@ -8,6 +8,8 @@
     "architecture",
     "features",
     "integrations",
+    "testing",
+    "troubleshooting",
     "adr"
   ]
 }

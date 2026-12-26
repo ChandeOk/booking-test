@@ -1,4 +1,5 @@
 import { createFileRoute, Link, Outlet, redirect } from '@tanstack/react-router';
+import { BusinessHeaderLoadingSkeleton } from '../../components/layouts/loading-skeletons';
 import { ShellNavLink, ShellNavStub } from '../../components/layouts/shell-nav';
 import { buttonClassName } from '../../components/ui';
 import { useBusiness } from '../../features/businesses/api';
@@ -15,7 +16,7 @@ function BusinessLayout() {
   );
 
   if (businessQuery.isPending) {
-    return <p className="text-sm text-muted-foreground">Загружаем бизнес…</p>;
+    return <BusinessHeaderLoadingSkeleton />;
   }
 
   if (businessQuery.isError || businessQuery.data === undefined) {
@@ -51,7 +52,7 @@ function BusinessLayout() {
             href={publicBookingUrl}
             target="_blank"
             rel="noreferrer"
-            className="max-w-full truncate rounded-control bg-muted px-sm py-1.5 text-xs font-medium text-primary hover:underline"
+            className="max-w-full truncate rounded-control bg-primary/5 px-sm py-1.5 text-xs font-medium text-primary hover:underline"
           >
             {publicBookingUrl}
           </a>

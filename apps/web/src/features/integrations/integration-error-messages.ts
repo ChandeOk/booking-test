@@ -14,15 +14,15 @@ export function getIntegrationErrorMessage(error: unknown): string {
 
   switch (error.code) {
     case 'WEBHOOK_ENDPOINT_NOT_FOUND':
-      return 'Webhook endpoint не найден — возможно, его уже изменили. Обновите список.';
+      return 'Вебхук не найден — возможно, его уже изменили. Обновите список.';
     case 'WEBHOOK_DELIVERY_NOT_FOUND':
       return 'Доставка не найдена — возможно, журнал уже обновился. Обновите список.';
     case 'API_KEY_NOT_FOUND':
-      return 'API-ключ не найден — возможно, список уже обновился.';
+      return 'Ключ доступа не найден — возможно, список уже обновился.';
     case 'CONFLICT':
-      return 'Повторить можно только доставку со статусом «Ошибка» (dead letter).';
+      return 'Повторить можно только доставку со статусом «Ошибка доставки».';
     case 'VALIDATION_FAILED':
-      return 'Проверьте поля формы: URL должен начинаться с http:// или https://, выберите хотя бы одно событие, название ключа — от 1 до 80 символов.';
+      return 'Проверьте поля формы: адрес должен начинаться с http:// или https://, выберите хотя бы одно событие, название ключа — от 1 до 80 символов.';
     case 'FORBIDDEN':
       return 'Недостаточно прав для управления интеграциями.';
     case 'UNAUTHORIZED':

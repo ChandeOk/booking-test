@@ -1,7 +1,8 @@
 import type { PromoCode } from '@booking/contracts';
-import { Pencil, Plus, Power, PowerOff } from 'lucide-react';
+import { Pencil, Plus, Power, PowerOff, Ticket } from 'lucide-react';
 import { useState } from 'react';
-import { Button, toast } from '../../components/ui';
+import { CardListLoadingSkeleton } from '../../components/layouts/loading-skeletons';
+import { Button, EmptyState, toast } from '../../components/ui';
 import { useBusiness } from '../businesses/api';
 import { CopyButton } from '../businesses/copy-button';
 import { PromoCodeFormDialog, type PromoCodeFormSubmission } from './promo-code-form-dialog';
@@ -119,15 +120,13 @@ export function PromoCodesPage({ businessId }: PromoCodesPageProps) {
       {actionError === null ? null : (
         <p
           role="alert"
-          className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+          className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
         >
           {actionError}
         </p>
       )}
 
-      {promoCodesQuery.isPending ? (
-        <p className="text-sm text-muted-foreground">Загружаем промокоды…</p>
-      ) : null}
+      {promoCodesQuery.isPending ? <CardListLoadingSkeleton label="Загружаем промокоды…" /> : null}
 
       {promoCodesQuery.isError ? (
         <div className="rounded-card border border-border bg-card p-lg shadow-sm">
@@ -148,15 +147,17 @@ export function PromoCodesPage({ businessId }: PromoCodesPageProps) {
       ) : null}
 
       {promoCodesQuery.isSuccess && promoCodes.length === 0 ? (
-        <div className="flex flex-col items-start gap-md rounded-card border border-border bg-card p-lg shadow-sm">
-          <p className="text-sm text-muted-foreground">
-            В этом бизнесе пока нет промокодов. Создайте первый — например, DEMO10 со скидкой 10 %.
-          </p>
-          <Button onClick={openCreateDialog}>
-            <Plus aria-hidden="true" className="size-4" />
-            Создать промокод
-          </Button>
-        </div>
+        <EmptyState
+          icon={Ticket}
+          title="Промокодов пока нет"
+          description="Создайте первый промокод — например, DEMO10 со скидкой 10 %."
+          action={
+            <Button onClick={openCreateDialog}>
+              <Plus aria-hidden="true" className="size-4" />
+              Создать промокод
+            </Button>
+          }
+        />
       ) : null}
 
       {promoCodes.length > 0 ? (
@@ -178,7 +179,7 @@ export function PromoCodesPage({ businessId }: PromoCodesPageProps) {
                   <span
                     className={
                       promoCode.isActive
-                        ? 'rounded-full bg-primary/10 px-sm py-0.5 text-xs font-medium text-primary'
+                        ? 'rounded-full bg-primary/5 px-sm py-0.5 text-xs font-medium text-primary'
                         : 'rounded-full bg-muted px-sm py-0.5 text-xs font-medium text-muted-foreground'
                     }
                   >

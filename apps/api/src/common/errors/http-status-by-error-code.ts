@@ -13,6 +13,7 @@ export const HTTP_STATUS_BY_ERROR_CODE: Record<ErrorCode, number> = {
   NOT_FOUND: HttpStatus.NOT_FOUND,
   CONFLICT: HttpStatus.CONFLICT,
   TOO_MANY_REQUESTS: HttpStatus.TOO_MANY_REQUESTS,
+  PAYLOAD_TOO_LARGE: HttpStatus.PAYLOAD_TOO_LARGE,
   INTERNAL_ERROR: HttpStatus.INTERNAL_SERVER_ERROR,
   BUSINESS_NOT_FOUND: HttpStatus.NOT_FOUND,
   BUSINESS_SLUG_TAKEN: HttpStatus.CONFLICT,
@@ -70,6 +71,8 @@ export function getGenericErrorCodeForHttpStatus(httpStatus: number): ErrorCode 
       return 'CONFLICT';
     case HttpStatus.TOO_MANY_REQUESTS:
       return 'TOO_MANY_REQUESTS';
+    case HttpStatus.PAYLOAD_TOO_LARGE:
+      return 'PAYLOAD_TOO_LARGE';
     default: {
       if (httpStatus >= HttpStatus.INTERNAL_SERVER_ERROR) {
         return 'INTERNAL_ERROR';

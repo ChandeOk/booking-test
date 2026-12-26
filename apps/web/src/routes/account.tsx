@@ -15,7 +15,7 @@ function AccountLayout() {
         <ShellNavLink key="bookings" to="/account/bookings">
           Мои брони
         </ShellNavLink>,
-        <ShellNavStub key="catalog" label="Каталог залов" hint="по ссылке /book/slug" />,
+        <ShellNavStub key="catalog" label="Каталог залов" hint="по публичной ссылке" />,
       ]}
     >
       <Outlet />

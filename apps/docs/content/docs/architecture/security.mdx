@@ -1,0 +1,137 @@
+---
+title: Безопасность и изоляция данных
+description: Сессии, проверка Origin, ограничение частоты, заголовки, валидация, секреты, аудит тенантной изоляции и негативные проверки
+---
+
+Эта страница фиксирует меры безопасности этапа 10: как защищены сессии и мутации, какие ограничения
+действуют на публичные и интеграционные маршруты, как устроена изоляция данных компаний и какими
+тестами она подтверждена.
+
+## Аутентификация и сессии [#auth]
+
+- **Единый OTP-flow** с тестовым кодом `0000` (`TEST_OTP_CODE`) для администраторов и клиентов:
+  `POST /api/auth/otp/request` → `POST /api/auth/otp/verify` → cookie `session`.
+- **JWT-сессия** подписывается `SESSION_SECRET` (HS256, минимум 32 символа), живёт 30 дней.
+- **Cookie `session`** устанавливается с флагами `HttpOnly`, `SameSite=Lax`, `Path=/`,
+  `Max-Age=2592000`; `Secure` включается через `COOKIE_SECURE` или `NODE_ENV=production`.
+  В локальном Docker Compose HTTP-прототип работает с `COOKIE_SECURE=false`.
+- **Глобальный `AuthGuard`** (`APP_GUARD`) требует сессию на всех маршрутах, кроме помеченных
+  `@Public()` (`/api/health`, OTP, `logout`, публичные страницы бизнеса, входящий API интеграций).
+- **Тенантный доступ** проверяют `BusinessMemberGuard` (`:businessId` → членство, иначе
+  `404 BUSINESS_NOT_FOUND`) и `BusinessOwnerGuard` (настройки бизнеса — только `owner`, иначе
+  `403 FORBIDDEN`).
+- **Входящий API интеграций** аутентифицируется заголовком `X-Api-Key`: в БД хранится только
+  SHA-256 хеш и префикс ключа; неизвестный или отозванный ключ → `401 INVALID_API_KEY`.
+- **OTP-коды** хранятся как `salt:sha256(salt + ":" + code)`, сравнение — `timingSafeEqual`;
+  действуют TTL 5 минут, cooldown 60 секунд и лимит 5 попыток на challenge.
+
+## Проверка Origin для мутаций [#origin-check]
+
+Глобальный `RequestOriginGuard` (`apps/api/src/common/security/request-origin.guard.ts`) проверяет
+каждый небезопасный запрос (`POST`, `PATCH`, `PUT`, `DELETE`) до обработчика:
+
+| Ситуация | Решение |
+| --- | --- |
+| `GET`, `HEAD`, `OPTIONS` | пропускается |
+| `Sec-Fetch-Site: cross-site` | `403 FORBIDDEN` |
+| `Origin` совпадает с `WEB_ORIGIN` или origin самого API (например, `http://localhost:3001` через nginx или `http://localhost:3000` напрямую) | пропускается |
+| `Origin` чужой, `null` или некорректный | `403 FORBIDDEN` |
+| `Origin` отсутствует, есть `Referer` | проверяется origin из `Referer` |
+| Нет `Origin` и `Referer` (curl, серверные интеграции, `mock-external`) | пропускается; cookie всё равно защищены `SameSite=Lax`, а входящий API — ключом |
+
+Чистая функция `decideMutationOrigin` покрыта `request-origin.spec.ts`; за nginx учитываются
+`Host`/`X-Forwarded-Host` и `X-Forwarded-Proto`.
+
+## Ограничение частоты запросов [#rate-limiting]
+
+Глобальный `RateLimitGuard` читает метаданные декоратора `@RateLimit` и использует in-memory
+sliding-window счётчик (`InMemorySlidingWindowRateLimiter`, `RateLimitStore`):
+
+| Правило | Маршрут | Лимит | Ключ |
+| --- | --- | --- | --- |
+| `otp-request` | `POST /api/auth/otp/request` | 10 запросов / 15 минут | IP клиента |
+| `otp-verify` | `POST /api/auth/otp/verify` | 20 запросов / 15 минут | IP клиента |
+| `incoming-api` | `/api/integrations/v1/*` | 60 запросов / минуту | SHA-256 `X-Api-Key` (без ключа — IP) |
+
+При превышении API отвечает `429 TOO_MANY_REQUESTS` с `details.retryAfterSeconds` и заголовком
+`Retry-After`. IP определяется через `trust proxy` (`loopback, linklocal, uniquelocal`), чтобы
+учитывать `X-Forwarded-For` от Vite-прокси и nginx, но не доверять произвольным внешним адресам.
+
+> Ограничение in-memory рассчитано на один экземпляр API в прототипе. Для горизонтального
+> масштабирования счётчики нужно перенести в общий store (например, Redis); per-phone cooldown и
+> лимит попыток OTP остаются в PostgreSQL и работают между экземплярами.
+
+## Заголовки, CORS и лимит тела запроса [#headers]
+
+`apps/api/src/main.ts` подключает `helmet` и настраивает Express:
+
+- **helmet**: `Content-Security-Policy` (разрешены только свои ресурсы и inline-скрипты/стили для
+  Swagger UI, `frame-ancestors 'none'`, без `upgrade-insecure-requests` для локального HTTP),
+  `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: no-referrer`,
+  `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, `X-DNS-Prefetch-Control: off`,
+  удалён `X-Powered-By`.
+- **CORS**: только `WEB_ORIGIN`, с `credentials: true`, ограниченными методами и заголовками
+  (`Content-Type`, `X-Request-Id`, `Idempotency-Key`, `X-Api-Key`). Основной путь web — same-origin
+  через nginx-прокси `/api`.
+- **Лимит тела**: `API_BODY_LIMIT_BYTES` (по умолчанию 102 400 байт = 100 КиБ) для JSON и
+  urlencoded; превышение → `413 PAYLOAD_TOO_LARGE`, некорректный JSON → `400 VALIDATION_FAILED` с
+  безопасным сообщением без текста парсера и стека.
+- **Доверие прокси**: `app.set('trust proxy', 'loopback, linklocal, uniquelocal')`; nginx передаёт
+  `Host`, `X-Real-IP`, `X-Forwarded-Host`, `X-Forwarded-For`, `X-Forwarded-Proto`.
+
+## Валидация, ошибки и секреты [#validation]
+
+- Все тела и query-параметры проходят Zod-схемы `packages/contracts` через
+  `StandardSchemaValidationPipe`; path-идентификаторы проверяются `uuidSchema` в сервисах и при
+  ошибке отдают доменные `*_NOT_FOUND` (не раскрывая существование чужой записи).
+- Ответы об ошибках всегда в конверте `{ code, message, details?, requestId }`; неожиданные ошибки
+  возвращаются как `500 INTERNAL_ERROR` без деталей БД и stack trace, а стек и контекст пишутся в
+  лог с `requestId`.
+- Секреты читаются только из окружения (`SESSION_SECRET`, `COOKIE_SECURE`, `TEST_OTP_CODE`,
+  `DATABASE_URL`); демо-значения webhook-секрета и API-ключа из seed предназначены только для
+  локальной демонстрации и перечислены в `.env.example`/документации.
+- Пароли/SMS-провайдер в прототипе не используются; OTP `0000` — осознанное упрощение, отмеченное
+  в ограничениях.
+
+## Изоляция данных тенантов [#tenant-isolation]
+
+| Группа маршрутов | Проверка доступа | Защита от чужого ресурса |
+| --- | --- | --- |
+| `/api/auth/*` | сессия (кроме `otp/*`, `logout`), `AuthGuard` | `/me` возвращает только данные актора |
+| `/api/businesses`, `/api/businesses/:businessId` | сессия; `:businessId` — `BusinessMemberGuard`; `PATCH` — `BusinessOwnerGuard` | чужой бизнес → `404 BUSINESS_NOT_FOUND` |
+| `/api/businesses/:businessId/halls/*`, `.../schedule`, `.../pricing-rules`, `.../pricing/quote`, `.../bookings/*`, `.../availability` | сессия + `BusinessMemberGuard` | репозитории фильтруют по `business_id`; чужой зал/правило/бронь → `*_NOT_FOUND` |
+| `/api/businesses/:businessId/promo-codes/*`, `.../webhook-endpoints/*`, `.../webhook-deliveries/*`, `.../api-keys/*` | сессия + `BusinessMemberGuard` | чужой идентификатор → `PROMO_CODE_NOT_FOUND` (422), `WEBHOOK_*_NOT_FOUND`, `API_KEY_NOT_FOUND` |
+| `/api/me/bookings/*` | сессия (`AuthGuard`) | фильтр `client_user_id = actor.userId`; чужая бронь → `404 BOOKING_NOT_FOUND` |
+| `/api/public/businesses/:slug/*` | `@Public()` / сессия для создания брони | только активные залы, публичные проекции без чужих персональных данных; публичный `quote` не раскрывает правила |
+| `/api/integrations/v1/*` | `@Public()` + `ApiKeyGuard` (`X-Api-Key`) | бизнес берётся только из ключа; чужая бронь → `404 BOOKING_NOT_FOUND`; отозванный/неизвестный ключ → `401 INVALID_API_KEY` |
+| `/webhooks/booking` в `mock-external` | HMAC-подпись `X-Webhook-Signature` | невалидная подпись пишется в журнал как `invalid` и не обрабатывается |
+
+### Таблица негативных проверок
+
+| Негативный сценарий | Ожидаемый результат | Где проверено |
+| --- | --- | --- |
+| Чужой `businessId` в админском маршруте | `404 BUSINESS_NOT_FOUND` | `business-member.guard.spec.ts`, `businesses.controller.spec.ts`, `halls.controller.spec.ts` |
+| Клиент без членства на админском эндпоинте | `404 BUSINESS_NOT_FOUND` | `business-member.guard.spec.ts` |
+| `admin` меняет настройки бизнеса | `403 FORBIDDEN` | `business-owner.guard.spec.ts`, `businesses.controller.spec.ts` |
+| Чужой `hallId` (зал, расписание, тарифы, доступность) | `404 HALL_NOT_FOUND` | `halls.controller.spec.ts`, `pricing.controller.spec.ts`, `bookings.controller.spec.ts` |
+| Чужая бронь (админ и клиент) | `404 BOOKING_NOT_FOUND` | `bookings.controller.spec.ts`, `public-me-bookings.controller.spec.ts` |
+| Чужой промокод / webhook-endpoint / доставка / API-ключ | `404`/`422` соответствующий `*_NOT_FOUND` | `promo-codes.controller.spec.ts`, `integrations.controller.spec.ts` |
+| Неизвестный или отозванный `X-Api-Key` | `401 INVALID_API_KEY` | `incoming.controller.spec.ts` |
+| Бронь другого бизнеса через входящий API | `404 BOOKING_NOT_FOUND` | `incoming.controller.spec.ts` |
+| Невалидная подпись webhook в `mock-external` | запись `invalid` в журнале, бронь не меняется | `mock-external.store.spec.ts`, `webhook-signature.spec.ts` |
+| Мутация с чужим `Origin` | `403 FORBIDDEN` | `request-origin.spec.ts`, ручная проверка `curl` |
+| Превышение лимита OTP / входящего API | `429 TOO_MANY_REQUESTS` + `Retry-After` | `rate-limit.spec.ts`, `rate-limit.guard.spec.ts`, ручная проверка `curl` |
+| Тело больше `API_BODY_LIMIT_BYTES` / битый JSON | `413 PAYLOAD_TOO_LARGE` / `400 VALIDATION_FAILED` без деталей парсера | `api-exception.filter.spec.ts`, ручная проверка `curl` |
+
+## Ограничения прототипа [#limitations]
+
+- Rate limiting хранится в памяти процесса (см. выше).
+- Тестовый OTP-код `0000` и dev-значение `SESSION_SECRET` в `.env.example` допустимы только для
+  локального прототипа; в production секрет обязателен, а SMS-провайдер — вне объёма.
+- `mock-external` — демонстрационная система без аутентификации собственного UI; она не является
+  частью продакшен-контура.
+- CSP для API включает `'unsafe-inline'` для Swagger UI; при отключённом OpenAPI политику можно
+  ужесточить.
+
+См. также [Надёжность и производительность](/docs/architecture/reliability) и
+[Тестирование](/docs/testing).

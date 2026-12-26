@@ -6,20 +6,20 @@
 
 ## Карта репозитория
 
-| Путь                                   | Что это                                                                                                 |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `ROADMAP.md`                           | план из 11 этапов; чекбоксы этапов и шагов — единственный трекер прогресса                              |
-| `REVS.md`                              | мини-чейнджлог правок, которые пользователь озвучил в рамках текущей сессии; пополняется по ходу работы |
-| `DESC.md`                              | исходное описание требований заказчика                                                                  |
-| `AGENTS.md`                            | этот файл: обязательные правила                                                                         |
-| `apps/api`                             | NestJS 12 (Express), Drizzle ORM, PostgreSQL, Zod, Vitest; префикс `/api`                               |
-| `apps/web`                             | Vite SPA: React 19, TanStack Router (file-based), TanStack Query, Tailwind CSS 4, UI SDK                |
-| `apps/docs`                            | Fumadocs 17 на Next.js 16, контент — `apps/docs/content/docs`                                           |
-| `apps/mock-external`                   | NestJS-имитация внешней системы (интеграции этапа 9)                                                    |
-| `packages/contracts`                   | общие Zod-схемы и типы (`@booking/contracts`)                                                           |
-| `design-system/hall-booking/MASTER.md` | дизайн-система от `ui-ux-pro-max`: токены, палитра, типографика, UX-чек-лист                            |
-| `.agents/skills`, `.opencode/skills`   | проектные скиллы агента (см. ниже)                                                                      |
-| `skills-lock.json`                     | зафиксированные источники скиллов, установленных через `skills` CLI                                     |
+| Путь                                   | Что это                                                                                                        |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `ROADMAP.md`                           | план из 11 этапов; чекбоксы этапов и шагов — единственный трекер прогресса                                     |
+| `REVS.md`                              | мини-чейнджлог правок, которые пользователь озвучил в рамках текущей сессии; пополняется по ходу работы        |
+| `DESC.md`                              | исходное описание требований заказчика                                                                         |
+| `AGENTS.md`                            | этот файл: обязательные правила                                                                                |
+| `apps/api`                             | NestJS 12 (Express), Drizzle ORM, PostgreSQL, Zod, Vitest; префикс `/api`                                      |
+| `apps/web`                             | Vite SPA: React 19, TanStack Router (file-based), TanStack Query, Tailwind CSS 4, UI SDK                       |
+| `apps/docs`                            | Fumadocs 17 на Next.js 16, контент — `apps/docs/content/docs` (включая `testing` и `troubleshooting` этапа 10) |
+| `apps/mock-external`                   | NestJS-имитация внешней системы (интеграции этапа 9)                                                           |
+| `packages/contracts`                   | общие Zod-схемы и типы (`@booking/contracts`)                                                                  |
+| `design-system/hall-booking/MASTER.md` | дизайн-система от `ui-ux-pro-max`: токены, палитра, типографика, UX-чек-лист                                   |
+| `.agents/skills`, `.opencode/skills`   | проектные скиллы агента (см. ниже)                                                                             |
+| `skills-lock.json`                     | зафиксированные источники скиллов, установленных через `skills` CLI                                            |
 
 Порты локально: web — 3001, api — 3000, docs — 3002, mock-external — 3003, postgres — 5432.
 
@@ -120,24 +120,28 @@
  */
 ```
 
-| Модуль / файл                                                                  | Страница документации                                                                                                                                        |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `apps/api/src/config/env.ts`                                                   | `/docs/getting-started#environment`                                                                                                                          |
-| `apps/api/src/health/*`, `packages/contracts/src/health.ts`                    | `/docs/getting-started#health-check`                                                                                                                         |
-| `apps/api/src/database/*`, `apps/api/src/database/schema/*`                    | `/docs/getting-started#database`, `/docs/architecture/domain-model`, `/docs/adr/002-time-handling`                                                           |
-| `apps/api/src/database/seed.ts`                                                | `/docs/getting-started#demo-data`                                                                                                                            |
-| `apps/api/src/common/errors/*`                                                 | `/docs/api-reference#errors`                                                                                                                                 |
-| `apps/api/src/common/validation/*`                                             | `/docs/api-reference#validation`                                                                                                                             |
-| `apps/api/src/common/http/*`                                                   | `/docs/api-reference#request-id`                                                                                                                             |
-| `apps/api/src/common/openapi/*`                                                | `/docs/api-reference#openapi`                                                                                                                                |
-| `apps/api/src/common/tenant/*`, `apps/api/src/modules/businesses/*`            | `/docs/architecture/multi-tenancy#tenant-scope`                                                                                                              |
-| `apps/api/src/common/time/*`                                                   | `/docs/adr/002-time-handling`                                                                                                                                |
-| `packages/contracts/src/*`                                                     | `/docs/api-reference#contracts`, `/docs/architecture/domain-model`                                                                                           |
-| `apps/api/src/modules/promo-codes/*`, `packages/contracts/src/promo.ts`        | `/docs/features/promo-codes` (`#model`, `#discount-types`, `#eligibility`, `#booking`, `#limits`, `#reschedule`, `#release`, `#api`, `#errors`, `#frontend`) |
-| `apps/api/src/modules/integrations/*`, `packages/contracts/src/integration.ts` | `/docs/integrations/outgoing-webhooks`, `/docs/integrations/incoming-api`, `/docs/adr/003-transactional-outbox`                                              |
-| `apps/mock-external/**`                                                        | `/docs/integrations/mock-external`, `/docs/getting-started#mock-external`                                                                                    |
-| `apps/web/src/components/ui/**`                                                | `/docs/contributing#tailwind-and-ui-sdk`                                                                                                                     |
-| `apps/web/src/lib/*`, `apps/web/src/router.tsx`, `apps/web/src/routes/*`       | `/docs/contributing#frontend-conventions`                                                                                                                    |
+| Модуль / файл                                                                                                                           | Страница документации                                                                                                                                        |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `apps/api/src/config/env.ts`                                                                                                            | `/docs/getting-started#environment`                                                                                                                          |
+| `apps/api/src/health/*`, `packages/contracts/src/health.ts`                                                                             | `/docs/getting-started#health-check`                                                                                                                         |
+| `apps/api/src/database/*`, `apps/api/src/database/schema/*`                                                                             | `/docs/getting-started#database`, `/docs/architecture/domain-model`, `/docs/adr/002-time-handling`                                                           |
+| `apps/api/src/database/seed.ts`                                                                                                         | `/docs/getting-started#demo-data`                                                                                                                            |
+| `apps/api/src/common/errors/*`                                                                                                          | `/docs/api-reference#errors`                                                                                                                                 |
+| `apps/api/src/common/validation/*`                                                                                                      | `/docs/api-reference#validation`                                                                                                                             |
+| `apps/api/src/common/http/*`                                                                                                            | `/docs/api-reference#request-id`                                                                                                                             |
+| `apps/api/src/common/openapi/*`                                                                                                         | `/docs/api-reference#openapi`                                                                                                                                |
+| `apps/api/src/common/tenant/*`, `apps/api/src/modules/businesses/*`                                                                     | `/docs/architecture/multi-tenancy#tenant-scope`                                                                                                              |
+| `apps/api/src/common/time/*`                                                                                                            | `/docs/adr/002-time-handling`                                                                                                                                |
+| `packages/contracts/src/*`                                                                                                              | `/docs/api-reference#contracts`, `/docs/architecture/domain-model`                                                                                           |
+| `apps/api/src/modules/promo-codes/*`, `packages/contracts/src/promo.ts`                                                                 | `/docs/features/promo-codes` (`#model`, `#discount-types`, `#eligibility`, `#booking`, `#limits`, `#reschedule`, `#release`, `#api`, `#errors`, `#frontend`) |
+| `apps/api/src/modules/integrations/*`, `packages/contracts/src/integration.ts`                                                          | `/docs/integrations/outgoing-webhooks`, `/docs/integrations/incoming-api`, `/docs/adr/003-transactional-outbox`                                              |
+| `apps/mock-external/**`                                                                                                                 | `/docs/integrations/mock-external`, `/docs/getting-started#mock-external`                                                                                    |
+| `apps/api/src/common/security/*`, `apps/api/src/main.ts` (helmet, CORS, body limit)                                                     | `/docs/architecture/security` (`#auth`, `#origin-check`, `#rate-limiting`, `#headers`, `#validation`, `#tenant-isolation`, `#limitations`)                   |
+| `apps/api/src/database/database.service.ts`, `apps/api/src/modules/integrations/webhook-delivery.worker.ts`, транзакционные репозитории | `/docs/architecture/reliability` (`#transactions`, `#integrity`, `#outbox`, `#indexes`, `#races`, `#health`, `#shutdown`, `#observability`)                  |
+| `apps/web/src/components/layouts/loading-skeletons.tsx`, `components/ui/{skeleton,empty-state}`, `routes/__root.tsx`                    | `/docs/contributing#ux-audit`, `/docs/contributing#tailwind-and-ui-sdk`                                                                                      |
+| Тесты и ручные проверки                                                                                                                 | `/docs/testing` (`#unit`, `#manual`, `#smoke`, `#races`, `#plans`, `#seed`)                                                                                  |
+| `apps/web/src/components/ui/**`                                                                                                         | `/docs/contributing#tailwind-and-ui-sdk`                                                                                                                     |
+| `apps/web/src/lib/*`, `apps/web/src/router.tsx`, `apps/web/src/routes/*`                                                                | `/docs/contributing#frontend-conventions`                                                                                                                    |
 
 Полная версия правил и примеров — страница `contributing`:
 http://localhost:3002/docs/contributing (исходник — `apps/docs/content/docs/contributing.mdx`).

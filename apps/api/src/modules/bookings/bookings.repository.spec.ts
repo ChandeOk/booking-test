@@ -93,4 +93,47 @@ describe('BookingsRepository exclusion constraint mapping', () => {
       'Failed query',
     );
   });
+
+  it('does not reschedule a booking that was cancelled concurrently before the lock', async () => {
+    let updateCalled = false;
+    const databaseService = {
+      db: {
+        transaction: async (transactionCallback: (transaction: unknown) => Promise<unknown>) => {
+          const transaction = {
+            select: () => ({
+              from: () => ({
+                where: () => ({
+                  limit: () => ({
+                    for: async () => [{ id: 'booking-1', status: 'cancelled' }],
+                  }),
+                }),
+              }),
+            }),
+            update: () => {
+              updateCalled = true;
+              throw new Error('update must not run for a cancelled booking');
+            },
+          };
+          return transactionCallback(transaction);
+        },
+      },
+    } as unknown as DatabaseService;
+    const repository = new BookingsRepository(databaseService);
+
+    await expect(
+      repository.rescheduleWithEvent(
+        'business-1',
+        'booking-1',
+        {
+          startsAt: new Date('2026-12-30T07:30:00.000Z'),
+          endsAt: new Date('2026-12-30T08:30:00.000Z'),
+          baseAmount: 150_000,
+          discountAmount: 0,
+          totalAmount: 150_000,
+        },
+        { ...eventInput, type: 'updated' },
+      ),
+    ).resolves.toBeUndefined();
+    expect(updateCalled).toBe(false);
+  });
 });

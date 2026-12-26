@@ -9,6 +9,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Skeleton,
 } from '../../components/ui';
 import {
   buildUtcIntervalFromLocalInput,
@@ -179,13 +180,17 @@ export function PricingCalculator({
       ) : null}
 
       {quoteQuery.isFetching ? (
-        <p className="text-sm text-muted-foreground">Считаем стоимость…</p>
+        <div role="status" aria-busy="true" className="flex flex-col gap-xs">
+          <span className="sr-only">Считаем стоимость…</span>
+          <Skeleton className="h-20 w-full" />
+          <Skeleton className="h-12 w-full" />
+        </div>
       ) : null}
 
       {quoteQuery.isError ? (
         <p
           role="alert"
-          className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+          className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
         >
           {getPricingErrorMessage(quoteQuery.error)}
         </p>

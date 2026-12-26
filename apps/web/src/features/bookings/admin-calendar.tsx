@@ -1,11 +1,17 @@
 import type { Booking, Hall, HallSchedule, HallScheduleDay } from '@booking/contracts';
 import { useQueries } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Layers } from 'lucide-react';
 import { type MouseEvent, useEffect, useState } from 'react';
 import {
+  CalendarLoadingSkeleton,
+  CardListLoadingSkeleton,
+} from '../../components/layouts/loading-skeletons';
+import {
+  Alert,
   Button,
   buttonClassName,
+  EmptyState,
   Input,
   Popover,
   PopoverClose,
@@ -430,9 +436,7 @@ export function AdminCalendarPage({ businessId }: AdminCalendarPageProps) {
         </li>
       </ul>
 
-      {hallsQuery.isPending ? (
-        <p className="text-sm text-muted-foreground">Загружаем залы…</p>
-      ) : null}
+      {hallsQuery.isPending ? <CardListLoadingSkeleton label="Загружаем залы…" count={2} /> : null}
 
       {hallsQuery.isError ? (
         <div className="rounded-card border border-border bg-card p-lg shadow-sm">
@@ -453,19 +457,20 @@ export function AdminCalendarPage({ businessId }: AdminCalendarPageProps) {
       ) : null}
 
       {hallsQuery.isSuccess && activeHalls.length === 0 ? (
-        <div className="flex flex-col items-start gap-md rounded-card border border-border bg-card p-lg shadow-sm">
-          <p className="text-sm text-muted-foreground">
-            Нет активных залов — календарь показывает только активные залы. Создайте зал или
-            активируйте существующий.
-          </p>
-          <Link
-            to="/admin/$businessId/halls"
-            params={{ businessId }}
-            className={buttonClassName({ size: 'sm' })}
-          >
-            Перейти к залам
-          </Link>
-        </div>
+        <EmptyState
+          icon={Layers}
+          title="Нет активных залов"
+          description="Календарь показывает только активные залы. Создайте зал или активируйте существующий."
+          action={
+            <Link
+              to="/admin/$businessId/halls"
+              params={{ businessId }}
+              className={buttonClassName({ size: 'sm' })}
+            >
+              Перейти к залам
+            </Link>
+          }
+        />
       ) : null}
 
       {hallsQuery.isSuccess && activeHalls.length > 0 ? (
@@ -473,7 +478,7 @@ export function AdminCalendarPage({ businessId }: AdminCalendarPageProps) {
           {bookingsQuery.isError ? (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-sm rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+              className="flex flex-wrap items-center justify-between gap-sm rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
             >
               <span>{getBookingErrorMessage(bookingsQuery.error)}</span>
               <Button
@@ -490,7 +495,7 @@ export function AdminCalendarPage({ businessId }: AdminCalendarPageProps) {
           {availabilityQuery.isError ? (
             <div
               role="alert"
-              className="flex flex-wrap items-center justify-between gap-sm rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+              className="flex flex-wrap items-center justify-between gap-sm rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
             >
               <span>{getBookingErrorMessage(availabilityQuery.error)}</span>
               <Button
@@ -504,167 +509,167 @@ export function AdminCalendarPage({ businessId }: AdminCalendarPageProps) {
               </Button>
             </div>
           ) : null}
-          {isLoadingCalendar ? (
-            <p className="text-sm text-muted-foreground">
-              Загружаем расписание, брони и доступность…
-            </p>
-          ) : null}
-          {!axisBounds.hasWorkingHours ? (
-            <p className="rounded-control bg-muted px-md py-sm text-sm text-muted-foreground">
+          {isLoadingCalendar ? <CalendarLoadingSkeleton /> : null}
+          {!isLoadingCalendar && !axisBounds.hasWorkingHours ? (
+            <Alert variant="warning">
               В выбранном периоде у активных залов нет рабочих часов по расписанию — слоты
               недоступны для бронирования.
-            </p>
+            </Alert>
           ) : null}
 
-          <div className="overflow-x-auto rounded-card border border-border bg-card shadow-sm">
-            <div className="min-w-max">
-              <div
-                className="grid border-b border-border bg-background/60"
-                style={{ gridTemplateColumns }}
-              >
-                <div className="sticky left-0 z-20 border-r border-border bg-card" />
-                {displayedDates.map((localDate) => (
-                  <div
-                    key={localDate}
-                    className="flex flex-col border-r border-border last:border-r-0"
-                  >
-                    <div className="flex h-9 items-center justify-center border-b border-border px-sm text-sm font-semibold text-foreground">
-                      {formatCalendarDayTitle(localDate, timezone)}
-                    </div>
-                    <div className="flex h-8">
-                      {activeHalls.map((hall) => (
-                        <div
-                          key={hall.id}
-                          className="flex min-w-0 flex-1 items-center justify-center border-l border-border/60 px-xs text-center text-xs font-medium text-muted-foreground first:border-l-0"
-                          title={hall.name}
-                        >
-                          <span className="truncate">{hall.name}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="grid" style={{ gridTemplateColumns }}>
-                <div className="sticky left-0 z-20 border-r border-border bg-card">
-                  {axisSlots.map((slotMinute) => (
+          {isLoadingCalendar ? null : (
+            <div className="overflow-x-auto rounded-card border border-border bg-card shadow-sm">
+              <div className="min-w-max">
+                <div
+                  className="grid border-b border-border bg-background/60"
+                  style={{ gridTemplateColumns }}
+                >
+                  <div className="sticky left-0 z-20 border-r border-border bg-card" />
+                  {displayedDates.map((localDate) => (
                     <div
-                      key={slotMinute}
-                      style={{ height: `${SLOT_HEIGHT_PX}px` }}
-                      className="relative border-b border-border/40 pr-2 text-right text-[11px] leading-none text-muted-foreground"
+                      key={localDate}
+                      className="flex flex-col border-r border-border last:border-r-0"
                     >
-                      {slotMinute % 60 === 0 ? (
-                        <span className="absolute -top-1.5 right-2 bg-card px-0.5">
-                          {formatMinuteOfDay(slotMinute)}
-                        </span>
-                      ) : null}
+                      <div className="flex h-9 items-center justify-center border-b border-border px-sm text-sm font-semibold text-foreground">
+                        {formatCalendarDayTitle(localDate, timezone)}
+                      </div>
+                      <div className="flex h-8">
+                        {activeHalls.map((hall) => (
+                          <div
+                            key={hall.id}
+                            className="flex min-w-0 flex-1 items-center justify-center border-l border-border/60 px-xs text-center text-xs font-medium text-muted-foreground first:border-l-0"
+                            title={hall.name}
+                          >
+                            <span className="truncate">{hall.name}</span>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   ))}
                 </div>
 
-                {displayedDates.map((localDate) => {
-                  const weekday = getLocalWeekday(localDate, timezone);
-                  return (
-                    <div
-                      key={localDate}
-                      className="relative border-r border-border last:border-r-0"
-                    >
-                      <div className="relative flex" style={{ height: `${bodyHeight}px` }}>
-                        {activeHalls.map((hall) => {
-                          const hallSchedule = scheduleByHallId.get(hall.id);
-                          const hallBookings = confirmedBookings.filter(
-                            (booking) => booking.hallId === hall.id,
-                          );
-                          return (
-                            <div
-                              key={hall.id}
-                              className="relative min-w-0 flex-1 border-l border-border/60 first:border-l-0"
-                            >
-                              {axisSlots.map((slotMinute) => {
-                                const isFree = isSlotFreeForHall(hall.id, localDate, slotMinute);
-                                const isWorkingSlot = isSlotInsideWorkingHours(
-                                  hallSchedule,
-                                  weekday,
-                                  slotMinute,
-                                );
-                                let slotClassName =
-                                  'block w-full border-b border-border/40 bg-muted/40 transition-colors duration-150';
-                                if (isFree) {
-                                  slotClassName =
-                                    'block w-full cursor-pointer border-b border-border/40 bg-card transition-colors duration-150 hover:bg-primary/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
-                                } else if (isWorkingSlot) {
-                                  slotClassName =
-                                    'block w-full border-b border-border/40 bg-muted/70 transition-colors duration-150';
-                                }
-                                return (
-                                  <button
-                                    key={slotMinute}
-                                    type="button"
-                                    disabled={!isFree}
-                                    aria-label={
-                                      isFree
-                                        ? `Свободный слот: ${hall.name}, ${formatCalendarDayTitle(localDate, timezone)}, ${formatMinuteOfDay(slotMinute)}`
-                                        : undefined
-                                    }
-                                    style={{ height: `${SLOT_HEIGHT_PX}px` }}
-                                    className={slotClassName}
-                                    onClick={() => handleSlotClick(hall.id, localDate, slotMinute)}
-                                  />
-                                );
-                              })}
-
-                              {hallBookings.map((booking) => {
-                                const blockPosition = getVisibleBlockPosition(booking, localDate);
-                                if (blockPosition === null) {
-                                  return null;
-                                }
-                                return (
-                                  <button
-                                    key={booking.id}
-                                    type="button"
-                                    style={{
-                                      top: `${blockPosition.top}px`,
-                                      height: `${blockPosition.height}px`,
-                                    }}
-                                    className="absolute right-0.5 left-0.5 z-10 flex flex-col overflow-hidden rounded-control border border-primary bg-primary/15 px-1.5 py-0.5 text-left text-xs text-primary shadow-sm transition-colors duration-150 hover:bg-primary/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                                    onClick={(event) => handleBookingBlockClick(event, booking)}
-                                  >
-                                    <span className="truncate font-semibold">
-                                      {booking.clientName}
-                                    </span>
-                                    <span className="truncate text-[11px]">
-                                      {formatLocalTimeInTimeZone(booking.startsAt, timezone)}–
-                                      {formatLocalTimeInTimeZone(booking.endsAt, timezone)}
-                                    </span>
-                                    {booking.discountAmount > 0 ? (
-                                      <span className="truncate text-[11px] font-medium">
-                                        −{formatKopecksAsRubles(booking.discountAmount)}
-                                      </span>
-                                    ) : null}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          );
-                        })}
-
-                        {isCurrentTimeVisible && todayLocalDate === localDate ? (
-                          <div
-                            aria-hidden="true"
-                            className="pointer-events-none absolute right-0 left-0 z-20 border-t-2 border-accent"
-                            style={{ top: `${currentTimeTop}px` }}
-                          >
-                            <span className="absolute -top-[5px] -left-1 size-2 rounded-full bg-accent" />
-                          </div>
+                <div className="grid" style={{ gridTemplateColumns }}>
+                  <div className="sticky left-0 z-20 border-r border-border bg-card">
+                    {axisSlots.map((slotMinute) => (
+                      <div
+                        key={slotMinute}
+                        style={{ height: `${SLOT_HEIGHT_PX}px` }}
+                        className="relative border-b border-border/40 pr-2 text-right text-[11px] leading-none text-muted-foreground"
+                      >
+                        {slotMinute % 60 === 0 ? (
+                          <span className="absolute -top-1.5 right-2 bg-card px-0.5">
+                            {formatMinuteOfDay(slotMinute)}
+                          </span>
                         ) : null}
                       </div>
-                    </div>
-                  );
-                })}
+                    ))}
+                  </div>
+
+                  {displayedDates.map((localDate) => {
+                    const weekday = getLocalWeekday(localDate, timezone);
+                    return (
+                      <div
+                        key={localDate}
+                        className="relative border-r border-border last:border-r-0"
+                      >
+                        <div className="relative flex" style={{ height: `${bodyHeight}px` }}>
+                          {activeHalls.map((hall) => {
+                            const hallSchedule = scheduleByHallId.get(hall.id);
+                            const hallBookings = confirmedBookings.filter(
+                              (booking) => booking.hallId === hall.id,
+                            );
+                            return (
+                              <div
+                                key={hall.id}
+                                className="relative min-w-0 flex-1 border-l border-border/60 first:border-l-0"
+                              >
+                                {axisSlots.map((slotMinute) => {
+                                  const isFree = isSlotFreeForHall(hall.id, localDate, slotMinute);
+                                  const isWorkingSlot = isSlotInsideWorkingHours(
+                                    hallSchedule,
+                                    weekday,
+                                    slotMinute,
+                                  );
+                                  let slotClassName =
+                                    'block w-full border-b border-border/40 bg-muted/40 transition-colors duration-150';
+                                  if (isFree) {
+                                    slotClassName =
+                                      'block w-full cursor-pointer border-b border-border/40 bg-card transition-colors duration-150 hover:bg-primary/5 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring';
+                                  } else if (isWorkingSlot) {
+                                    slotClassName =
+                                      'block w-full border-b border-border/40 bg-muted/70 transition-colors duration-150';
+                                  }
+                                  return (
+                                    <button
+                                      key={slotMinute}
+                                      type="button"
+                                      disabled={!isFree}
+                                      aria-label={
+                                        isFree
+                                          ? `Свободный слот: ${hall.name}, ${formatCalendarDayTitle(localDate, timezone)}, ${formatMinuteOfDay(slotMinute)}`
+                                          : `Недоступный слот: ${hall.name}, ${formatCalendarDayTitle(localDate, timezone)}, ${formatMinuteOfDay(slotMinute)}`
+                                      }
+                                      style={{ height: `${SLOT_HEIGHT_PX}px` }}
+                                      className={slotClassName}
+                                      onClick={() =>
+                                        handleSlotClick(hall.id, localDate, slotMinute)
+                                      }
+                                    />
+                                  );
+                                })}
+
+                                {hallBookings.map((booking) => {
+                                  const blockPosition = getVisibleBlockPosition(booking, localDate);
+                                  if (blockPosition === null) {
+                                    return null;
+                                  }
+                                  return (
+                                    <button
+                                      key={booking.id}
+                                      type="button"
+                                      style={{
+                                        top: `${blockPosition.top}px`,
+                                        height: `${blockPosition.height}px`,
+                                      }}
+                                      className="absolute right-0.5 left-0.5 z-10 flex flex-col overflow-hidden rounded-control border border-primary bg-primary/15 px-1.5 py-0.5 text-left text-xs text-primary shadow-sm transition-colors duration-150 hover:bg-primary/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                                      onClick={(event) => handleBookingBlockClick(event, booking)}
+                                    >
+                                      <span className="truncate font-semibold">
+                                        {booking.clientName}
+                                      </span>
+                                      <span className="truncate text-[11px]">
+                                        {formatLocalTimeInTimeZone(booking.startsAt, timezone)}–
+                                        {formatLocalTimeInTimeZone(booking.endsAt, timezone)}
+                                      </span>
+                                      {booking.discountAmount > 0 ? (
+                                        <span className="truncate text-[11px] font-medium">
+                                          −{formatKopecksAsRubles(booking.discountAmount)}
+                                        </span>
+                                      ) : null}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })}
+
+                          {isCurrentTimeVisible && todayLocalDate === localDate ? (
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute right-0 left-0 z-20 border-t-2 border-accent"
+                              style={{ top: `${currentTimeTop}px` }}
+                            >
+                              <span className="absolute -top-[5px] -left-1 size-2 rounded-full bg-accent" />
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             </div>
-          </div>
+          )}
         </>
       ) : null}
 
@@ -739,7 +744,7 @@ export function AdminCalendarPage({ businessId }: AdminCalendarPageProps) {
               <div className="flex items-center justify-between gap-md">
                 <dt className="text-muted-foreground">Статус</dt>
                 <dd>
-                  <span className="rounded-full bg-primary/10 px-sm py-0.5 text-xs font-medium text-primary">
+                  <span className="rounded-full bg-primary/5 px-sm py-0.5 text-xs font-medium text-primary">
                     {BOOKING_STATUS_LABELS[liveSelectedBooking.status]}
                   </span>
                 </dd>

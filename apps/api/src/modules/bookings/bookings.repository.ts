@@ -418,9 +418,14 @@ export class BookingsRepository {
    * @param bookingId - Booking id.
    * @param rescheduleValues - New interval and recalculated amounts.
    * @param eventInput - Audit event fields (`type: 'updated'`).
-   * @returns Updated booking row or `undefined` when the booking is missing.
+   * @returns Updated booking row or `undefined` when the booking is missing or no longer `confirmed`.
    * @throws {DomainError} `BOOKING_SLOT_TAKEN` when the exclusion constraint rejects an overlap.
-   * @remarks Increments `version`; the exclusion constraint excludes the booking's own previous row. When the booking has a promo code, the unreleased `promo_redemptions` row gets the recalculated `discount_amount`. See {@link http://localhost:3002/docs/features/booking-rules#reschedule | Reschedule} and {@link http://localhost:3002/docs/features/promo-codes#reschedule | Promo code reschedule policy}.
+   * @remarks Locks the booking row (`SELECT ... FOR UPDATE`) and requires `status = 'confirmed'`, so a concurrent
+   * cancellation wins cleanly instead of rescheduling a cancelled booking. Increments `version`; the exclusion
+   * constraint excludes the booking's own previous row. When the booking has a promo code, the unreleased
+   * `promo_redemptions` row gets the recalculated `discount_amount`. See
+   * {@link http://localhost:3002/docs/features/booking-rules#reschedule | Reschedule} and
+   * {@link http://localhost:3002/docs/architecture/reliability#races | Race checks}.
    */
   async rescheduleWithEvent(
     businessId: string,
@@ -430,6 +435,17 @@ export class BookingsRepository {
   ): Promise<BookingRow | undefined> {
     try {
       return await this.databaseService.db.transaction(async (transaction) => {
+        const lockedBookingRows = await transaction
+          .select()
+          .from(bookings)
+          .where(and(eq(bookings.businessId, businessId), eq(bookings.id, bookingId)))
+          .limit(1)
+          .for('update');
+        const lockedBooking = lockedBookingRows[0];
+        if (lockedBooking === undefined || lockedBooking.status !== 'confirmed') {
+          return undefined;
+        }
+
         const updatedBookings = await transaction
           .update(bookings)
           .set({
@@ -441,7 +457,13 @@ export class BookingsRepository {
             version: sql`${bookings.version} + 1`,
             updatedAt: new Date(),
           })
-          .where(and(eq(bookings.businessId, businessId), eq(bookings.id, bookingId)))
+          .where(
+            and(
+              eq(bookings.businessId, businessId),
+              eq(bookings.id, bookingId),
+              eq(bookings.status, 'confirmed'),
+            ),
+          )
           .returning();
 
         const updatedBooking = updatedBookings[0];

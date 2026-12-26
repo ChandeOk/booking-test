@@ -18,6 +18,8 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { INCOMING_API_RATE_LIMIT } from '../../common/security/rate-limit.config';
+import { RateLimit } from '../../common/security/rate-limit.decorator';
 import type { IntegrationActor } from '../../common/tenant/tenant-scope';
 import { Public } from '../auth/decorators/public.decorator';
 import { CurrentIntegration } from './decorators/current-integration.decorator';
@@ -35,6 +37,7 @@ import { IncomingIntegrationsService } from './incoming-integrations.service';
  */
 @Controller('integrations/v1/bookings')
 @Public()
+@RateLimit(INCOMING_API_RATE_LIMIT)
 @UseGuards(ApiKeyGuard)
 export class IncomingIntegrationsController {
   constructor(private readonly incomingIntegrationsService: IncomingIntegrationsService) {}

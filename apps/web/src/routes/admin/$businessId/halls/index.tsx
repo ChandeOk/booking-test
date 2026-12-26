@@ -1,8 +1,9 @@
 import type { Hall } from '@booking/contracts';
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { CalendarClock, Pencil, Plus, Power, PowerOff, ReceiptText } from 'lucide-react';
+import { CalendarClock, Layers, Pencil, Plus, Power, PowerOff, ReceiptText } from 'lucide-react';
 import { useState } from 'react';
-import { Button, buttonClassName, toast } from '../../../../components/ui';
+import { CardListLoadingSkeleton } from '../../../../components/layouts/loading-skeletons';
+import { Button, buttonClassName, EmptyState, toast } from '../../../../components/ui';
 import { getHallErrorMessage } from '../../../../features/halls/hall-error-messages';
 import {
   HallFormDialog,
@@ -102,15 +103,13 @@ function HallsPage() {
       {actionError === null ? null : (
         <p
           role="alert"
-          className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+          className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
         >
           {actionError}
         </p>
       )}
 
-      {hallsQuery.isPending ? (
-        <p className="text-sm text-muted-foreground">Загружаем залы…</p>
-      ) : null}
+      {hallsQuery.isPending ? <CardListLoadingSkeleton label="Загружаем залы…" /> : null}
 
       {hallsQuery.isError ? (
         <div className="rounded-card border border-border bg-card p-lg shadow-sm">
@@ -131,16 +130,17 @@ function HallsPage() {
       ) : null}
 
       {hallsQuery.isSuccess && halls.length === 0 ? (
-        <div className="flex flex-col items-start gap-md rounded-card border border-border bg-card p-lg shadow-sm">
-          <p className="text-sm text-muted-foreground">
-            В этом бизнесе пока нет залов. Создайте первый зал — расписание и базовый тариф
-            подставятся автоматически.
-          </p>
-          <Button onClick={openCreateDialog}>
-            <Plus aria-hidden="true" className="size-4" />
-            Создать зал
-          </Button>
-        </div>
+        <EmptyState
+          icon={Layers}
+          title="Залов пока нет"
+          description="Создайте первый зал — расписание 10:00–22:00 на все дни и базовый тариф подставятся автоматически."
+          action={
+            <Button onClick={openCreateDialog}>
+              <Plus aria-hidden="true" className="size-4" />
+              Создать зал
+            </Button>
+          }
+        />
       ) : null}
 
       {halls.length > 0 ? (
@@ -160,7 +160,7 @@ function HallsPage() {
                   <span
                     className={
                       hall.isActive
-                        ? 'rounded-full bg-primary/10 px-sm py-0.5 text-xs font-medium text-primary'
+                        ? 'rounded-full bg-primary/5 px-sm py-0.5 text-xs font-medium text-primary'
                         : 'rounded-full bg-muted px-sm py-0.5 text-xs font-medium text-muted-foreground'
                     }
                   >

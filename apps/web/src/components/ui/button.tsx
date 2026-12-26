@@ -17,13 +17,13 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'destructive';
 export type ButtonSize = 'sm' | 'md';
 
 const baseButtonClassName =
-  'inline-flex items-center justify-center gap-sm rounded-control font-semibold transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex min-h-11 items-center justify-center gap-sm rounded-control font-semibold transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-0';
 
 const variantButtonClassNames: Record<ButtonVariant, string> = {
-  primary: 'bg-primary text-on-primary hover:bg-primary/90',
-  secondary: 'border border-primary bg-transparent text-primary hover:bg-muted',
+  primary: 'bg-primary text-on-primary hover:bg-primary/95',
+  secondary: 'border border-primary bg-transparent text-primary hover:bg-primary/5',
   ghost: 'bg-transparent text-foreground hover:bg-muted',
-  destructive: 'bg-destructive text-on-destructive hover:bg-destructive/90',
+  destructive: 'bg-destructive text-on-destructive hover:bg-destructive/95',
 };
 
 const sizeButtonClassNames: Record<ButtonSize, string> = {

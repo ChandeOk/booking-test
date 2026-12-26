@@ -17,6 +17,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Skeleton,
   toast,
 } from '../../components/ui';
 import {
@@ -232,7 +233,13 @@ export function BookingFormDialog({
       </p>
     );
   } else if (quoteQuery.isFetching) {
-    quotePreviewContent = <p className="text-muted-foreground">Считаем стоимость…</p>;
+    quotePreviewContent = (
+      <div role="status" aria-busy="true" className="flex flex-col gap-xs">
+        <span className="sr-only">Считаем стоимость…</span>
+        <Skeleton className="h-5 w-2/3" />
+        <Skeleton className="h-4 w-1/2" />
+      </div>
+    );
   } else if (quoteQuery.isError) {
     quotePreviewContent = (
       <p role="alert" className="text-destructive">
@@ -534,7 +541,7 @@ export function BookingFormDialog({
           {formError === null ? null : (
             <p
               role="alert"
-              className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+              className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
             >
               {formError}
             </p>

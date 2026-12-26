@@ -2,7 +2,8 @@ import type { ClientBooking, MyBookingsFilter } from '@booking/contracts';
 import { Link } from '@tanstack/react-router';
 import { CalendarClock, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
-import { Button, buttonClassName } from '../../components/ui';
+import { CardListLoadingSkeleton } from '../../components/layouts/loading-skeletons';
+import { Button, buttonClassName, EmptyState } from '../../components/ui';
 import {
   formatLocalDateLong,
   formatLocalIntervalInTimeZone,
@@ -26,21 +27,32 @@ const FILTER_OPTIONS: readonly { readonly value: MyBookingsFilter; readonly labe
   { value: 'cancelled', label: 'Отменённые' },
 ];
 
+function getEmptyStateTitle(bookingFilter: MyBookingsFilter): string {
+  switch (bookingFilter) {
+    case 'upcoming':
+      return 'Предстоящих броней нет';
+    case 'past':
+      return 'Прошедших броней нет';
+    case 'cancelled':
+      return 'Отменённых броней нет';
+  }
+}
+
 function getEmptyStateText(bookingFilter: MyBookingsFilter): string {
   switch (bookingFilter) {
     case 'upcoming':
-      return 'У вас нет предстоящих броней. Перейдите по ссылке бизнеса вида /book/<slug> и забронируйте свободное время.';
+      return 'Перейдите по публичной ссылке бизнеса и забронируйте свободное время.';
     case 'past':
-      return 'Прошедших броней пока нет.';
+      return 'После завершения брони появятся в этом разделе.';
     case 'cancelled':
-      return 'Отменённых броней нет.';
+      return 'Отменённые вами брони будут перечислены здесь.';
   }
 }
 
 function getStatusBadgeClassName(bookingStatus: ClientBooking['status']): string {
   switch (bookingStatus) {
     case 'confirmed':
-      return 'rounded-full bg-primary/10 px-sm py-0.5 text-xs font-medium text-primary';
+      return 'rounded-full bg-primary/5 px-sm py-0.5 text-xs font-medium text-primary';
     case 'cancelled':
       return 'rounded-full bg-muted px-sm py-0.5 text-xs font-medium text-muted-foreground';
     case 'completed':
@@ -113,12 +125,10 @@ export function ClientBookingsPage() {
         ))}
       </fieldset>
 
-      {myBookingsQuery.isPending ? (
-        <p className="text-sm text-muted-foreground">Загружаем ваши брони…</p>
-      ) : null}
+      {myBookingsQuery.isPending ? <CardListLoadingSkeleton label="Загружаем ваши брони…" /> : null}
 
       {myBookingsQuery.isError ? (
-        <div className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive">
+        <div className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive">
           <p role="alert">{getBookingErrorMessage(myBookingsQuery.error)}</p>
           <Button
             variant="secondary"
@@ -134,9 +144,18 @@ export function ClientBookingsPage() {
       ) : null}
 
       {myBookingsQuery.isSuccess && bookings.length === 0 ? (
-        <p className="rounded-control border border-dashed border-border bg-background px-md py-md text-sm text-muted-foreground">
-          {getEmptyStateText(activeFilter)}
-        </p>
+        <EmptyState
+          icon={CalendarClock}
+          title={getEmptyStateTitle(activeFilter)}
+          description={getEmptyStateText(activeFilter)}
+          action={
+            activeFilter === 'upcoming' ? (
+              <Link to="/" className={buttonClassName({ variant: 'secondary', size: 'sm' })}>
+                На главную
+              </Link>
+            ) : undefined
+          }
+        />
       ) : null}
 
       {bookings.length > 0 ? (

@@ -1,0 +1,119 @@
+---
+title: Надёжность и производительность
+description: Транзакции, exclusion-ограничение, outbox и идемпотентность, индексы и планы запросов, гонки, health-check и graceful shutdown
+---
+
+Страница описывает целостность данных, транзакционные границы, проверку гонок и деградацию API при
+недоступности зависимостей. Ручные проверки этапа 10 и результаты приведены на странице
+[Тестирование](/docs/testing).
+
+## Транзакции на критических операциях [#transactions]
+
+| Операция | Что фиксируется вместе | Где |
+| --- | --- | --- |
+| Создание бизнеса | строка `businesses` + членство `owner` в `business_members` | `BusinessesRepository.createWithOwner` |
+| Создание зала | `halls` + 7 дней `hall_schedules` + fallback-правило `pricing_rules` | `HallsRepository.createWithDefaults` |
+| Сохранение расписания | upsert 7 дней `hall_schedules` | `HallsRepository.upsertScheduleDays` |
+| Создание брони | бронь + `booking_events` (`created`) + списание `promo_codes.used_count` и `promo_redemptions` + outbox `webhook_deliveries` | `BookingsRepository.createWithEvent` |
+| Перенос брони | обновление брони (с блокировкой строки и проверкой `status = 'confirmed'`) + `booking_events` (`updated`) + `promo_redemptions.discount_amount` + outbox | `BookingsRepository.rescheduleWithEvent` |
+| Отмена брони | `status = 'cancelled'`, `cancelled_at`, `version + 1` + `booking_events` (`cancelled`) + `released_at` и возврат `used_count` + outbox | `BookingsRepository.cancelWithEvent` |
+| Входящее событие интеграции | блокировка брони `FOR UPDATE`, переход статуса, `booking_events` (`actor_type = external`), возврат промокода при отмене, outbox, запись `idempotency_keys` | `IncomingIntegrationsRepository.applyMutation` |
+| Seed | все демо-сущности в одной транзакции с `ON CONFLICT DO NOTHING` | `runSeed` в `apps/api/src/database/seed.ts` |
+
+При ошибке любая часть транзакции откатывается: например, если сработало exclusion-ограничение
+или исчерпан лимит промокода, бронь, событие и списание лимита не сохраняются.
+
+## Целостность данных [#integrity]
+
+- **Пересечения подтверждённых броней** запрещены exclusion-ограничением
+  `bookings_hall_no_overlap` (`btree_gist`, `tstzrange(starts_at, ends_at, '[)')`,
+  `WHERE status = 'confirmed'`). Приложение дополнительно проверяет пересечения до вставки и
+  маппит нарушение ограничения в `409 BOOKING_SLOT_TAKEN`.
+- **Полуоткрытые интервалы** `[starts_at, ends_at)` разрешают брони вплотную друг к другу.
+- **Проверки БД**: `starts_at < ends_at`, `total_amount = base_amount - discount_amount` и
+  неотрицательные суммы; уникальность имени зала без учёта регистра (`lower(name)`); один
+  fallback-тариф на зал (частичный unique-индекс); уникальность кода промокода внутри бизнеса;
+  уникальность `api_keys.key_hash` и `idempotency_keys (business_id, key)`; уникальность
+  `webhook_deliveries.event_id`.
+- **Уникальные гонки**: конкурентное создание промокода с тем же кодом или обновление с занятым
+  кодом маппится из `23505` в `409 PROMO_CODE_TAKEN`; аналогично slug бизнеса и имя зала.
+- **Перенос против отмены**: `rescheduleWithEvent` блокирует строку брони через
+  `SELECT ... FOR UPDATE` и проверяет `status = 'confirmed'` до обновления; отмена также условна по
+  `status = 'confirmed'`, поэтому проигравший запрос получает `409 INVALID_STATUS_TRANSITION` и не
+  оставляет противоречивых событий или outbox-записей.
+
+## Транзакционный outbox и идемпотентность [#outbox]
+
+- События `booking.created`, `booking.updated`, `booking.cancelled` формируются в
+  `webhook_deliveries` в той же транзакции, что и изменение брони, а также при внешних мутациях.
+- `WebhookDeliveryWorker` забирает due-доставки через `FOR UPDATE SKIP LOCKED` с арендой, отправляет
+  подписанный POST с таймаутом и обрабатывает ответ: `2xx` → `delivered`, ошибка/таймаут → следующая
+  попытка (5 с → 30 с → 2 мин → 10 мин → 30 мин), после 6 попыток → `failed` (dead letter).
+  Ручной retry сбрасывает `attempts = 0` и `next_attempt_at = now()`.
+- Сетевые ошибки, таймауты и ошибки БД внутри тика логируются и не роняют процесс API; отключение
+  endpoint'а помечает его pending-доставки как `failed`.
+- Входящий API требует `Idempotency-Key`: `(business_id, key)` + `request_hash` дают replay с
+  заголовком `Idempotency-Replayed: true`, `409 IDEMPOTENCY_KEY_REUSED` при другом теле/брони и
+  no-op `changed: false` при уже достигнутом статусе с новым ключом. Конкурентные вызовы
+  сериализуются блокировкой брони и уникальным индексом ключа.
+
+## Индексы и планы запросов [#indexes]
+
+| Запрос | Индекс |
+| --- | --- |
+| Брони зала/бизнеса/клиента в диапазоне времени | `bookings_hall_starts_at_idx`, `bookings_business_starts_at_idx`, `bookings_client_user_starts_at_idx` |
+| Свободные интервалы (подтверждённые брони бизнеса) | `bookings_business_starts_at_idx` + фильтр `status = 'confirmed'` |
+| Журнал доставок и выборка воркера | `webhook_deliveries_status_next_attempt_idx`, `webhook_deliveries_business_created_idx`, `webhook_deliveries_endpoint_idx` |
+| Промокод по коду в бизнесе | unique `promo_codes_business_code_unique` |
+| Членства пользователя | `business_members_user_idx` + unique `(business_id, user_id)` |
+| Аудит брони | `booking_events_booking_created_idx`, `booking_events_business_created_idx` |
+| OTP по телефону | `otp_challenges_phone_created_at_idx` |
+
+Проверка планов ключевых запросов выполняется через `EXPLAIN (ANALYZE, BUFFERS)` на
+демонстрационных данных (`docker compose exec postgres psql ...`); результаты и замечания
+зафиксированы в [Тестировании](/docs/testing#plans). На малом объёме seed PostgreSQL может выбирать
+seq scan для таблиц в несколько строк — индексы всё равно созданы под рост данных.
+
+## Проверка гонок [#races]
+
+| Сценарий | Ожидаемое поведение | Как проверено |
+| --- | --- | --- |
+| Два одновременных запроса брони на один слот | один `201`, второй `409 BOOKING_SLOT_TAKEN` (exclusion constraint) | `curl` в параллельных процессах + SQL-проверка |
+| Повтор входящего webhook с тем же `Idempotency-Key` (включая параллельный) | один применяется, второй получает сохранённый ответ с `Idempotency-Replayed: true`, версия брони не меняется | `curl` параллельно + `incoming.controller.spec.ts` |
+| Параллельные отмена и перенос брони | один запрос побеждает, второй получает `409 INVALID_STATUS_TRANSITION`; нет событий/outbox от проигравшего | `curl` параллельно + тест `bookings.repository.spec.ts` на отменённую бронь |
+| Повторная отмена/подтверждение статуса | идемпотентный no-op или `409` по матрице переходов | `incoming.controller.spec.ts` |
+
+Подробные команды и фактические ответы — в разделе [Гонки](/docs/testing#races).
+
+## Health-check и деградация [#health]
+
+- `GET /api/health` выполняет `SELECT 1` через общий пул и возвращает `200 { status: "ok", database:
+  "up", timestamp }` либо `503 { status: "error", database: "down", timestamp }`.
+- Пул PostgreSQL настроен с `connectionTimeoutMillis = DATABASE_CONNECTION_TIMEOUT_MS` (по
+  умолчанию 5000 мс), `max: 10`, `idleTimeoutMillis: 30000` и обработчиком события `error` для
+  простаивающих клиентов: недоступность БД не подвешивает health-check и не роняет процесс
+  необработанным событием.
+- При недоступном `mock-external` воркер получает сетевую ошибку/таймаут, планирует повтор и
+  продолжает работать; входящие действия из `mock-external` возвращают ошибку в UI, не ломая API.
+- При ошибке БД бизнес-запросы возвращают `500 INTERNAL_ERROR` в едином конверте без деталей SQL,
+  а стек и `requestId` пишутся в лог.
+
+## Graceful shutdown [#shutdown]
+
+- `app.enableShutdownHooks()` в `main.ts` (API) и `apps/mock-external/src/main.ts`.
+- `DatabaseService.onModuleDestroy` закрывает пул (`pool.end()`), дожидаясь возврата клиентов.
+- `WebhookDeliveryWorker.onModuleDestroy` прекращает планировать новые тики, выставляет флаг
+  остановки и дожидается текущего тика (`currentTick`), чтобы не оборвать доставку на середине.
+- Контейнеры Compose получают `SIGTERM` и завершаются штатно; данные PostgreSQL хранятся в volume
+  `postgres_data` и переживают перезапуск.
+
+## Наблюдаемость [#observability]
+
+- `requestContextMiddleware` назначает `requestId` (входящий `X-Request-Id` или UUID), возвращает
+  его в заголовке ответа и пишет JSON access-log с методом, путём, статусом и длительностью.
+- `ApiExceptionFilter` логирует 5xx с `requestId`, методом, путём, кодом, сообщением и стеком;
+  клиенту отдаётся безопасный конверт `{ code, message, details?, requestId }`.
+- Воркер и подключение к БД пишут структурированные сообщения с идентификаторами доставки/ошибки.
+
+См. также [Безопасность](/docs/architecture/security), [Тестирование](/docs/testing) и
+[ADR-003 — транзакционный outbox](/docs/adr/003-transactional-outbox).

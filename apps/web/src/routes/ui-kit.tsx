@@ -1,7 +1,11 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { Info } from 'lucide-react';
 import { useState } from 'react';
 import {
+  Alert,
   Button,
+  Checkbox,
+  CheckboxIndicator,
   Combobox,
   ComboboxContent,
   ComboboxEmpty,
@@ -16,8 +20,10 @@ import {
   DialogDescription,
   DialogTitle,
   DialogTrigger,
+  EmptyState,
   Field,
   FieldDescription,
+  FieldError,
   FieldLabel,
   Input,
   OtpInput,
@@ -35,10 +41,12 @@ import {
   SelectLabel,
   SelectTrigger,
   SelectValue,
+  Skeleton,
   Tabs,
   TabsList,
   TabsPanel,
   TabsTab,
+  Textarea,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -59,7 +67,7 @@ function UiKitPage() {
     <div className="flex flex-col gap-xl">
       <header className="flex flex-col gap-sm">
         <p className="text-sm font-semibold tracking-wide text-primary uppercase">Дизайн-система</p>
-        <h1 className="text-3xl font-bold text-foreground">UI-кит</h1>
+        <h1 className="text-3xl font-bold text-foreground">Витрина компонентов</h1>
         <p className="max-w-2xl text-base text-muted-foreground">
           Базовые компоненты на поведениях UI SDK и Tailwind-токенах из
           <code className="mx-1 rounded-control bg-muted px-1.5 py-0.5 text-sm text-foreground">
@@ -89,6 +97,53 @@ function UiKitPage() {
             <Input placeholder="Например, Зал «А»" />
             <FieldDescription>Отображается в календаре и на публичной странице.</FieldDescription>
           </Field>
+          <Field name="hallDescription">
+            <FieldLabel>Описание</FieldLabel>
+            <Textarea rows={3} placeholder="Что есть в зале: сцена, проектор, звук…" />
+            <FieldDescription>Многострочное поле на UI SDK Textarea.</FieldDescription>
+          </Field>
+          <Field name="hallNameError">
+            <FieldLabel>Поле с ошибкой</FieldLabel>
+            <Input placeholder="Например, Зал «А»" aria-invalid />
+            <FieldError>Название зала должно быть не длиннее 80 символов.</FieldError>
+          </Field>
+          <div className="flex items-center gap-sm">
+            <Checkbox defaultChecked id="ui-kit-checkbox">
+              <CheckboxIndicator />
+            </Checkbox>
+            <label htmlFor="ui-kit-checkbox" className="text-sm text-foreground">
+              Флажок на UI SDK Checkbox
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <section className="rounded-card border border-border bg-card p-lg shadow-sm">
+        <h2 className="text-lg font-semibold text-foreground">
+          Скелетоны, пустые состояния и оповещения
+        </h2>
+        <div className="mt-md grid gap-lg md:grid-cols-2">
+          <div role="status" aria-busy="true" className="flex flex-col gap-sm">
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="h-4 w-full" />
+            <Skeleton className="h-24 w-full" />
+          </div>
+          <EmptyState
+            className="bg-background"
+            icon={Info}
+            title="Пустое состояние"
+            description="Подсказывает пользователю, что делать дальше."
+            action={
+              <Button variant="secondary" size="sm">
+                Действие
+              </Button>
+            }
+          />
+        </div>
+        <div className="mt-md flex flex-col gap-sm">
+          <Alert variant="error">Ошибка: действие не выполнено.</Alert>
+          <Alert variant="warning">Предупреждение: не все интервалы покрыты тарифами.</Alert>
+          <Alert variant="info">Справочная информация.</Alert>
         </div>
       </section>
 
@@ -219,7 +274,9 @@ function UiKitPage() {
             </TabsList>
             <TabsPanel value="calendar">Единый календарь всех залов и брони.</TabsPanel>
             <TabsPanel value="pricing">Тарифные правила и расчёт стоимости зала.</TabsPanel>
-            <TabsPanel value="integrations">Webhooks, API-ключи и mock-сервис.</TabsPanel>
+            <TabsPanel value="integrations">
+              Вебхуки, ключи доступа и имитация внешней системы.
+            </TabsPanel>
           </Tabs>
         </div>
       </section>

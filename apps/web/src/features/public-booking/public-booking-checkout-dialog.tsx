@@ -272,7 +272,7 @@ export function PublicBookingCheckoutDialog({
         {formError === null ? null : (
           <p
             role="alert"
-            className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+            className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
           >
             {formError}
           </p>
@@ -328,7 +328,7 @@ export function PublicBookingCheckoutDialog({
         {formError === null ? null : (
           <p
             role="alert"
-            className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+            className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
           >
             {formError}
           </p>
@@ -435,7 +435,7 @@ export function PublicBookingCheckoutDialog({
         {formError === null ? null : (
           <p
             role="alert"
-            className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+            className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
           >
             {formError}
           </p>

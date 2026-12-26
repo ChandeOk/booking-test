@@ -3,9 +3,11 @@ title: Справочник API
 description: Базовый URL, формат ошибок и валидации, request id, OpenAPI и черновой перечень эндпоинтов по модулям
 ---
 
-Справочник обновляется по мере реализации этапов. Единые соглашения (ошибки, валидация, request id, OpenAPI)
-работают для всех маршрутов; из эндпоинтов реализованы системные, авторизация (этап 3), бизнес/залы/расписание (этап 4), тарифы/котировка (этап 5), брони/доступность (этап 6) и клиентская часть (этап 7), остальные — план этапов 8–9. Актуальная схема запросов и
-ответов доступна в OpenAPI (см. ниже), а типы — в `packages/contracts`.
+Справочник обновляется по мере реализации этапов. Единые соглашения (ошибки, валидация, request id, OpenAPI,
+безопасность и ограничения частоты) работают для всех маршрутов; реализованы системные маршруты, авторизация
+(этап 3), бизнес/залы/расписание (этап 4), тарифы/котировка (этап 5), брони/доступность (этап 6), клиентская часть
+(этап 7), промокоды (этап 8) и интеграции (этап 9). Актуальная схема запросов и ответов доступна в OpenAPI (см.
+ниже), а типы — в `packages/contracts`.
 
 - **Базовый URL:** `http://localhost:3000/api` (в production — same-origin `/api` через nginx).
 - **Формат:** JSON (`application/json; charset=utf-8`), кроме Swagger UI и Markdown-экспорта документации.
@@ -34,13 +36,15 @@ description: Базовый URL, формат ошибок и валидации
   - `DomainError(code, message, details?)` → HTTP-статус из `HTTP_STATUS_BY_ERROR_CODE`
     (`apps/api/src/common/errors/http-status-by-error-code.ts`), `code` и `message` ошибки;
   - исключения NestJS (`NotFoundException`, `HttpException`, ...) → общий код по статусу
-    (`getGenericErrorCodeForHttpStatus`);
+    (`getGenericErrorCodeForHttpStatus`); для `400`/`413`/`415` текст ответа санитизируется
+    (`Malformed request body`, `Request body is too large`, `Unsupported request content type`),
+    чтобы не раскрывать детали парсера;
   - любые другие ошибки → `500 INTERNAL_ERROR` с сообщением `Internal server error` без внутренних
     деталей; стек и контекст пишутся в лог с `requestId`.
 
 | Группа кодов | Коды | HTTP |
 | --- | --- | --- |
-| Общие | `VALIDATION_FAILED`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `TOO_MANY_REQUESTS`, `INTERNAL_ERROR` | 400, 401, 403, 404, 409, 429, 500 |
+| Общие | `VALIDATION_FAILED`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `TOO_MANY_REQUESTS`, `PAYLOAD_TOO_LARGE`, `INTERNAL_ERROR` | 400, 401, 403, 404, 409, 429, 413, 500 |
 | Бизнес и залы | `BUSINESS_NOT_FOUND`, `BUSINESS_SLUG_TAKEN`, `HALL_NOT_FOUND`, `HALL_NAME_TAKEN`, `SCHEDULE_INVALID` | 404, 409, 422 |
 | Тарифы и время | `PRICING_RULE_NOT_FOUND`, `PRICING_RULE_INVALID`, `PRICING_RULE_CONFLICT`, `PRICING_RULE_MISSING`, `INVALID_TIME_RANGE` | 404, 409, 422 |
 | Брони | `BOOKING_NOT_FOUND`, `BOOKING_SLOT_TAKEN`, `BOOKING_OUTSIDE_WORKING_HOURS`, `BOOKING_DURATION_OUT_OF_RANGE`, `INVALID_STATUS_TRANSITION` | 404, 409, 422 |
@@ -50,6 +54,25 @@ description: Базовый URL, формат ошибок и валидации
 | Интеграции | `WEBHOOK_ENDPOINT_NOT_FOUND`, `WEBHOOK_DELIVERY_NOT_FOUND`, `API_KEY_NOT_FOUND`, `INVALID_API_KEY`, `IDEMPOTENCY_KEY_REUSED`, `IDEMPOTENCY_KEY_REQUIRED` | 404, 401, 409, 400 |
 
 Точный список и статусы — `HTTP_STATUS_BY_ERROR_CODE` (покрыт unit-тестом на полноту).
+
+## Безопасность, ограничения и лимиты [#security]
+
+- **Заголовки**: `helmet` (CSP, `X-Content-Type-Options: nosniff`, `X-Frame-Options`, `Referrer-Policy`,
+  COOP/CORP, без `X-Powered-By`); CORS только для `WEB_ORIGIN`, основной путь — same-origin через nginx.
+- **Проверка Origin**: мутации с чужим `Origin`/`Referer` или `Sec-Fetch-Site: cross-site` получают
+  `403 FORBIDDEN`; серверные клиенты без браузерных заголовков допускаются.
+- **Лимит тела**: `API_BODY_LIMIT_BYTES` (по умолчанию 102 400 байт) → `413 PAYLOAD_TOO_LARGE`; битый
+  JSON → `400 VALIDATION_FAILED` без деталей парсера.
+- **Ограничение частоты** (in-memory на экземпляр, `429 TOO_MANY_REQUESTS` + `details.retryAfterSeconds`
+  и заголовок `Retry-After`):
+  - `POST /api/auth/otp/request` — 10 запросов / 15 минут на IP;
+  - `POST /api/auth/otp/verify` — 20 запросов / 15 минут на IP;
+  - `/api/integrations/v1/*` — 60 запросов / минуту на SHA-256 `X-Api-Key` (без ключа — на IP).
+- **Сессии**: cookie `session` (`HttpOnly`, `SameSite=Lax`, `Secure` в production/`COOKIE_SECURE`),
+  JWT HS256 30 дней, секрет только из `SESSION_SECRET`.
+
+Подробный аудит изоляции и таблица негативных проверок — в
+[Безопасности](/docs/architecture/security#tenant-isolation).
 
 ## Валидация [#validation]
 
@@ -145,8 +168,8 @@ findBooking(
 
 | Метод и путь | Успех | Доступ | Описание |
 | --- | --- | --- | --- |
-| `POST /auth/otp/request` | `200` | публичный | запрос кода по телефону (`requestOtpSchema`, телефон нормализуется); тестовый код `0000`, TTL 5 минут, cooldown 60 секунд → `requestOtpResponseSchema`; при cooldown — `429 OTP_RESEND_COOLDOWN` |
-| `POST /auth/otp/verify` | `200` | публичный | проверка кода (`verifyOtpSchema`), установка cookie `session` (JWT, httpOnly, SameSite=Lax, 30 дней), ответ `authSessionSchema` `{ user, memberships }`; ошибки `OTP_INVALID_CODE`, `OTP_EXPIRED`, `OTP_TOO_MANY_ATTEMPTS` |
+| `POST /auth/otp/request` | `200` | публичный | запрос кода по телефону (`requestOtpSchema`, телефон нормализуется); тестовый код `0000`, TTL 5 минут, cooldown 60 секунд → `requestOtpResponseSchema`; при cooldown — `429 OTP_RESEND_COOLDOWN`; лимит 10 запросов/15 мин на IP → `429 TOO_MANY_REQUESTS` |
+| `POST /auth/otp/verify` | `200` | публичный | проверка кода (`verifyOtpSchema`), установка cookie `session` (JWT, httpOnly, SameSite=Lax, 30 дней), ответ `authSessionSchema` `{ user, memberships }`; ошибки `OTP_INVALID_CODE`, `OTP_EXPIRED`, `OTP_TOO_MANY_ATTEMPTS`; лимит 20 запросов/15 мин на IP → `429 TOO_MANY_REQUESTS` |
 | `POST /auth/logout` | `204` | публичный | очищает cookie `session` (идемпотентно) |
 | `GET /auth/me` | `200` | cookie `session` | текущий пользователь и его членства (`authSessionSchema`); без сессии — `401 UNAUTHORIZED` |
 
@@ -273,8 +296,8 @@ CONFLICT` (повтор не-`failed` доставки); `400 VALIDATION_FAILED`
 
 Ошибки: `401 INVALID_API_KEY`, `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED`, `404
 BOOKING_NOT_FOUND` (чужая или неизвестная бронь), `409 INVALID_STATUS_TRANSITION`, `409
-IDEMPOTENCY_KEY_REUSED`. Матрица переходов, идемпотентность и примеры —
-[Входящий API](/docs/integrations/incoming-api).
+IDEMPOTENCY_KEY_REUSED`, `429 TOO_MANY_REQUESTS` (60 запросов/минуту на ключ). Матрица переходов,
+идемпотентность и примеры — [Входящий API](/docs/integrations/incoming-api).
 
 ## Соглашения по спискам и фильтрам (план)
 

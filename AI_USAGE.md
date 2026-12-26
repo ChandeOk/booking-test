@@ -747,3 +747,65 @@ repo-скоупинг (реальные guard'ы — в этапе 3); `z.object
 | `parsedUrl.data` у `z.url()` имел тип `string \| undefined`                                                                          | особенность типов Zod 4 для `z.url()`              | в `onSubmit` передаётся провалидированный `trimmedUrl`                      |
 | Скрипты curl/CDP: URL админки по slug, фильтр `failed` после retry, сравнение JSONB-ответа по порядку ключей, опечатки в inline-node | особенности сценариев проверки, не кода приложения | исправлены сценарии; в отчёте учтено, что JSONB может менять порядок ключей |
 | Дублирующая строка `integrations` в `architecture/overview.mdx`                                                                      | строка уже была в таблице модулей                  | старая строка заменена обновлённой                                          |
+
+### Этап 10 «Надёжность, безопасность и UX-полировка» — завершён 26.12.2026
+
+Решения этапа зафиксированы в «Принятых решениях» `ROADMAP.md` и записи №16 `REVS.md`: rate
+limiting in-memory на экземпляр (OTP 10/20 за 15 минут на IP, входящий API 60/мин на SHA-256
+ключа или IP), проверка Origin для мутаций с допуском серверных клиентов без браузерных
+заголовков, `helmet` с CSP без `upgrade-insecure-requests` для локального HTTP, лимит тела
+`API_BODY_LIMIT_BYTES` (100 КиБ) и новый код `PAYLOAD_TOO_LARGE`, таймаут пула PostgreSQL 5 с и
+ожидание текущего тика воркера при shutdown, UX-ревизия по `ui-ux-pro-max` с русскими подписями
+и обоснованными отклонениями от `MASTER.md`.
+
+Что делегировано ИИ:
+
+- безопасность API: `common/security/*` (`request-origin.ts` + guard, `rate-limit.ts`,
+  `rate-limit.store.ts`, `rate-limit.decorator.ts`, `rate-limit.config.ts`, `rate-limit.guard.ts`),
+  подключение `APP_GUARD` в `AppModule`, `@RateLimit` на OTP и входящем API, `helmet`, CORS
+  allowlist, `useBodyParser` с лимитом, `trust proxy`, санитизация framework-ошибок в
+  `ApiExceptionFilter`, новый код `PAYLOAD_TOO_LARGE` в контрактах и маппинге HTTP-статусов;
+- надёжность: `DatabaseService` (таймаут пула, `max`, `idleTimeoutMillis`, `pool.on('error')`),
+  `WebhookDeliveryWorker` (graceful shutdown с ожиданием текущего тика и `deliverDueBatch`),
+  `BookingsRepository.rescheduleWithEvent` (`SELECT ... FOR UPDATE` + `status = 'confirmed'`),
+  `PromoCodesRepository` (маппинг уникального кода в `409 PROMO_CODE_TAKEN`);
+- тесты: +28 unit-тестов (`request-origin`, `rate-limit`, `rate-limit.guard`,
+  `api-exception.filter`, `health.controller`, `webhook-delivery.sender`,
+  `webhook-delivery.worker`, `promo-codes.repository`, отменённая бронь в
+  `bookings.repository.spec`, клиент на админском маршруте в `business-member.guard.spec`);
+  итого 248 API + 36 contracts + 14 mock = 298;
+- UX: компоненты `Skeleton`, `EmptyState`, `Alert`, `Textarea`, `Checkbox`/`CheckboxIndicator`
+  (UI SDK), `components/layouts/loading-skeletons.tsx` (7 скелетонов страниц), `errorComponent`
+  `RootErrorPage` и `defaultPendingComponent` в роутере, скелетоны/пустые состояния на всех
+  страницах, контрастные токены (ошибки/destructive-бейджи на `bg-card`, primary-бейджи на
+  `bg-primary/5`, hover-кнопки `/95`), перевод видимых англицизмов, мобильные touch-targets 44px,
+  прокрутка длинных диалогов, aria-label слотов календаря, витрина новых компонентов на `/ui-kit`,
+  раздел UX-ревизии в `contributing#ux-audit`;
+- документация: новые страницы `architecture/security`, `architecture/reliability`, `testing`,
+  `troubleshooting`; обновлены `meta.json`, `index`, `getting-started`, `api-reference`,
+  `contributing`, `architecture/overview`, `features/auth`, `integrations/incoming-api`,
+  `AGENTS.md`, `ROADMAP.md`, `REVS.md`, `TIME_LOG.md`;
+- ручные проверки: скрипт сквозного сценария (онбординг, бронь, 409, перенос, отмена, промокод,
+  публичная бронь с OTP, личный кабинет, webhook в mock-external, входящий статус/отмена/replay),
+  параллельные гонки (слот, идемпотентность, отмена/перенос), `curl`-проверки безопасности
+  (заголовки, Origin, CORS, лимиты 413/429, санитизация ошибок), чистый запуск после `down -v`
+  (15 таблиц, 5 миграций, seed дважды), `EXPLAIN` ключевых запросов, недоступность Postgres (503
+  за ~5 с, восстановление) и mock-external (retry), перезапуск compose с проверкой данных,
+  headless Chrome (CDP) на 1440px и 375px (15 маршрутов + Swagger UI + 404).
+
+Проблемы, найденные и исправленные в ходе работы:
+
+| Проблема                                                                                                                                                                       | Причина                                                                              | Исправление                                                                                                                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `helmet` по умолчанию добавлял `upgrade-insecure-requests`, из-за чего Swagger UI по локальному HTTP мог переписывать запросы на HTTPS                                         | default CSP helmet                                                                   | директива `upgradeInsecureRequests: null` в `main.ts`                                                                                                                       |
+| Ответы на тело > лимита и битый JSON содержали технические сообщения парсера (`request entity too large`, `Expected property name…`)                                           | Nest оборачивает ошибки body-parser в `HttpException` до ветки обработки body-parser | санитизация сообщений `400/413/415` в `ApiExceptionFilter`, тесты в `api-exception.filter.spec.ts`                                                                          |
+| Graceful shutdown воркера мог дождаться не того тика: перекрывающийся тик возвращал уже resolved promise и перезаписывал `currentTick`                                         | `runOnce` возвращался рано при `isRunning`                                           | выделен `deliverDueBatch`, `currentTick` хранит единственный активный тик; тест на ожидание                                                                                 |
+| При параллельных отмене и переносе перенос мог обновить уже отменённую бронь                                                                                                   | `rescheduleWithEvent` не блокировал строку и не проверял статус в `WHERE`            | `SELECT ... FOR UPDATE` + `status = 'confirmed'` + условный `UPDATE`; тест репозитория и гонка в smoke                                                                      |
+| Конкурентное создание/обновление промокода с занятым кодом отдавало `500` вместо `409`                                                                                         | ошибка уникального индекса не маппилась                                              | маппинг `promo_codes_business_code_unique` → `PROMO_CODE_TAKEN`, тесты репозитория                                                                                          |
+| Контраст текста ошибок/бейджей/hover был ниже 4.5:1; длинные диалоги не помещались на мобильном; часть подписей на английском; сырые `textarea`/`checkbox` вне `components/ui` | накопленные стили этапов 3–9                                                         | контрастные классы, `max-h-[90vh]` + прокрутка диалога, русские подписи, обёртки `Textarea`/`Checkbox` на UI SDK, mobile `min-h-11`, `focus-visible` у Select/Tabs/Checkbox |
+| TypeScript ругался на `mergeClassName` в новых компонентах с нативным `className`                                                                                              | `mergeClassName` рассчитан на state-функции UI SDK                                   | для `Skeleton`, `EmptyState`, `Alert` используется `cn`                                                                                                                     |
+| В ручном сценарии повторный OTP-запрос владельца Demo Studio попал под 60-секундный cooldown                                                                                   | ожидаемое ограничение прототипа                                                      | сценарий перезапущен после ожидания; в `troubleshooting` описано поведение                                                                                                  |
+
+Проверено: `pnpm lint`, `pnpm typecheck`, `pnpm test` (298), `pnpm build` — зелёные;
+`docker compose up --build` и чистый запуск после `down -v`; все пункты smoke-чек-листа и
+таблиц безопасности/гонок/планов зафиксированы на странице Fumadocs `testing`.

@@ -86,6 +86,8 @@ sequenceDiagram
 | Время жизни кода (TTL) | 5 минут (300 секунд) | `OTP_TTL_SECONDS` |
 | Cooldown повторного запроса | 60 секунд на тот же телефон | `OTP_RESEND_COOLDOWN_SECONDS` |
 | Максимум попыток ввода | 5 (после — `429 OTP_TOO_MANY_ATTEMPTS`) | `OTP_MAX_ATTEMPTS` |
+| Лимит запросов кода с IP | 10 запросов / 15 минут → `429 TOO_MANY_REQUESTS` | `OTP_REQUEST_RATE_LIMIT` |
+| Лимит проверок кода с IP | 20 запросов / 15 минут → `429 TOO_MANY_REQUESTS` | `OTP_VERIFY_RATE_LIMIT` |
 
 Правила:
 
@@ -110,6 +112,7 @@ sequenceDiagram
 | `OTP_EXPIRED` | 400 | срок действия кода (5 минут) истёк |
 | `OTP_TOO_MANY_ATTEMPTS` | 429 | исчерпаны 5 попыток ввода по challenge |
 | `OTP_RESEND_COOLDOWN` | 429 | повторный запрос кода раньше 60 секунд; `details: { retryAfterSeconds }` |
+| `TOO_MANY_REQUESTS` | 429 | превышен IP-лимит запросов кода или проверки кода; `details: { retryAfterSeconds }` и заголовок `Retry-After` |
 | `VALIDATION_FAILED` | 400 | невалидное тело запроса (например, номер не распознан); `details: [{ path, message }]` |
 | `UNAUTHORIZED` | 401 | нет cookie `session`, подпись/срок JWT недействительны, пользователь из токена не найден |
 | `FORBIDDEN` | 403 | зарезервирован для проверок прав (например, попытка действия, недоступного роли) |
@@ -226,9 +229,12 @@ sequenceDiagram
 ## Безопасность и ограничения прототипа
 
 - Тестовый код фиксирован (`0000`) и не отправляется по СМС — реальный SMS-провайдер не подключён.
-- Ограничения запросов: cooldown 60 секунд и лимит попыток на challenge; отдельного rate-limit по
-  IP и глобального счётчика запросов на телефон нет.
-- Сессия stateless (JWT): «Выйти» очищает cookie, но не отзывает токен на сервере до истечения
+- Ограничения запросов: cooldown 60 секунд и лимит попыток на challenge в PostgreSQL, плюс
+  in-memory rate-limit по IP (10 запросов кода и 20 проверок за 15 минут) из этапа 10; для
+  нескольких экземпляров API его нужно перенести в общий store.
+- Мутации с чужим `Origin`/`Referer` или `Sec-Fetch-Site: cross-site` отклоняются глобальным
+  `RequestOriginGuard` (`403 FORBIDDEN`), см. [Безопасность](/docs/architecture/security#origin-check).
+  Сессия stateless (JWT): «Выйти» очищает cookie, но не отзывает токен на сервере до истечения
   `exp`; отзыв всех сессий — сменой `SESSION_SECRET`. Для коммерческой версии: короткие access-токены
   + refresh/серверные сессии с отзывом, список устройств.
 - `Secure`-cookie в локальном Docker Compose выключен (`COOKIE_SECURE=false`), т. к. прототип

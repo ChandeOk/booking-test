@@ -1,6 +1,7 @@
 import { businessSlugSchema, type UpdateBusinessInput } from '@booking/contracts';
 import { createFileRoute } from '@tanstack/react-router';
 import { type FormEvent, type ReactNode, useEffect, useState } from 'react';
+import { FormLoadingSkeleton } from '../../../components/layouts/loading-skeletons';
 import {
   Button,
   Field,
@@ -74,11 +75,11 @@ function BusinessSettingsPage() {
   if (localSlugMessage !== null) {
     slugStatusContent = <FieldError>{localSlugMessage}</FieldError>;
   } else if (isSlugChanged && availabilityQuery.isFetching) {
-    slugStatusContent = <FieldDescription>Проверяем доступность slug…</FieldDescription>;
+    slugStatusContent = <FieldDescription>Проверяем доступность адреса…</FieldDescription>;
   } else if (isSlugTaken) {
-    slugStatusContent = <FieldError>Этот slug уже занят — выберите другой.</FieldError>;
+    slugStatusContent = <FieldError>Этот адрес уже занят — выберите другой.</FieldError>;
   } else if (isSlugChanged && availabilityQuery.data?.available === true) {
-    slugStatusContent = <FieldDescription>Slug свободен.</FieldDescription>;
+    slugStatusContent = <FieldDescription>Адрес свободен.</FieldDescription>;
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -96,9 +97,9 @@ function BusinessSettingsPage() {
     }
 
     if (normalizedSlug === null) {
-      nextFieldErrors.slug = localSlugMessage ?? 'Проверьте slug.';
+      nextFieldErrors.slug = localSlugMessage ?? 'Проверьте адрес публичной ссылки.';
     } else if (isSlugTaken) {
-      nextFieldErrors.slug = 'Этот slug уже занят — выберите другой.';
+      nextFieldErrors.slug = 'Этот адрес уже занят — выберите другой.';
     }
 
     setFieldErrors(nextFieldErrors);
@@ -149,9 +150,7 @@ function BusinessSettingsPage() {
         </p>
       </div>
 
-      {businessQuery.isPending ? (
-        <p className="text-sm text-muted-foreground">Загружаем настройки…</p>
-      ) : null}
+      {businessQuery.isPending ? <FormLoadingSkeleton label="Загружаем настройки…" /> : null}
 
       {businessQuery.isError ? (
         <p role="alert" className="text-sm text-destructive">
@@ -166,8 +165,8 @@ function BusinessSettingsPage() {
               role="status"
               className="rounded-control bg-muted px-md py-sm text-sm text-muted-foreground"
             >
-              Изменять название, таймзону и slug может только владелец бизнеса. Вы вошли как
-              администратор — настройки доступны для просмотра.
+              Изменять название, таймзону и адрес публичной ссылки может только владелец бизнеса. Вы
+              вошли как администратор — настройки доступны для просмотра.
             </p>
           )}
 
@@ -200,7 +199,7 @@ function BusinessSettingsPage() {
             </Field>
 
             <Field name="businessSlug">
-              <FieldLabel>Slug публичной ссылки</FieldLabel>
+              <FieldLabel>Адрес публичной ссылки</FieldLabel>
               <Input
                 name="businessSlug"
                 value={slugText}
@@ -229,8 +228,8 @@ function BusinessSettingsPage() {
                   role="alert"
                   className="rounded-control border border-accent/40 bg-accent/10 px-md py-sm text-sm text-foreground"
                 >
-                  После смены slug старая публичная ссылка ({buildPublicBookingUrl(business.slug)})
-                  перестанет работать. Отправьте клиентам новую ссылку.
+                  После смены адреса старая публичная ссылка ({buildPublicBookingUrl(business.slug)}
+                  ) перестанет работать. Отправьте клиентам новую ссылку.
                 </p>
               ) : null}
             </Field>
@@ -270,7 +269,7 @@ function BusinessSettingsPage() {
             {formError === null ? null : (
               <p
                 role="alert"
-                className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+                className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
               >
                 {formError}
               </p>

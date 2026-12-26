@@ -65,6 +65,18 @@ describe('BusinessMemberGuard', () => {
     expect(request.tenantScope).toBeUndefined();
   });
 
+  it('rejects a client without business membership on an admin endpoint with BUSINESS_NOT_FOUND', async () => {
+    const repository = createRepository(undefined);
+    const guard = new BusinessMemberGuard(repository);
+    const request = { actor, params: { businessId } } as unknown as RequestWithContext;
+
+    await expect(guard.canActivate(createExecutionContext(request))).rejects.toMatchObject({
+      code: 'BUSINESS_NOT_FOUND',
+      httpStatus: 404,
+    });
+    expect(request.tenantScope).toBeUndefined();
+  });
+
   it('sets the tenant scope with the membership role for an owner', async () => {
     const repository = createRepository('owner');
     const guard = new BusinessMemberGuard(repository);

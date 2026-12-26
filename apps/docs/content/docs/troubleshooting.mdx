@@ -1,0 +1,116 @@
+---
+title: Диагностика
+description: Типичные проблемы запуска, портов, миграций, Origin и cookie, ограничений частоты, webhooks и документации
+---
+
+## Запуск и порты [#ports]
+
+- **`EADDRINUSE` или сервис не стартует** — порт уже занят. Измените `API_PORT`, `WEB_PORT`,
+  `DOCS_PORT`, `MOCK_EXTERNAL_PORT` или `POSTGRES_PORT` в `.env` (Compose подставляет их через
+  `${VAR:-default}`) и перезапустите `docker compose up -d --build`.
+- **Docker CLI: `permission denied` к `/var/run/docker.sock`** — пользователь не в группе `docker`.
+  В этой среде использовался rootless Docker (`dockerd-rootless-setuptool.sh install`, контекст
+  `rootless`); запускайте команды в сессии, где доступен контекст.
+- **Сборка Docker не видит новые файлы** — проверьте `.dockerignore`; для зависимостей после
+  изменения `pnpm-lock.yaml` пересоберите образы: `docker compose build --no-cache api web docs
+  mock-external`.
+- **«Белый экран» web** — откройте консоль браузера и `docker compose logs web`; nginx раздаёт
+  `dist` и проксирует `/api` на `http://api:3000`, SPA-маршруты перенаправляются на `index.html`.
+  После изменения `nginx.conf` пересоберите сервис `web`.
+
+## API, окружение и база данных [#database]
+
+- **API падает на старте с ошибкой валидации env** — проверьте `DATABASE_URL`: локально
+  `localhost`, внутри Compose — `postgres`; `SESSION_SECRET` не короче 32 символов; числовые
+  переменные (`PORT`, `API_BODY_LIMIT_BYTES`, `DATABASE_CONNECTION_TIMEOUT_MS`) — валидные числа в
+  допустимых пределах.
+- **`GET /api/health` возвращает `503`** — PostgreSQL недоступен или ещё не готов. Проверьте
+  `docker compose ps` и `docker compose logs postgres`. Пул ждёт подключение не дольше
+  `DATABASE_CONNECTION_TIMEOUT_MS` (5 с), поэтому ответ приходит быстро; когда Postgres поднимется,
+  healthcheck снова станет `200` без перезапуска API.
+- **`/api/health` висит дольше 5 секунд** — проверьте, что контейнер пересобран с новым
+  `DatabaseService` (таймаут пула) и что сеть Compose `booking` работает.
+- **Миграции не применились** — API-контейнер запускает `node dist/database/run-migrations.js` перед
+  стартом; смотрите `docker compose logs api`. Для локального запуска: `pnpm db:migrate` (подхватит
+  корневой `.env`). Журнал миграций — таблица `drizzle.__drizzle_migrations` в схеме `drizzle`.
+- **Устаревшие данные после изменения схемы/миграций** — `docker compose down -v && docker compose up
+  --build` (удаляет volume `postgres_data`), затем при необходимости `pnpm db:seed`.
+- **Seed не идемпотентен / ошибка уникальности** — seed использует `ON CONFLICT DO NOTHING` по
+  уникальным ключам; повторный запуск должен вставлять 0 строк. Если данные повреждены вручную,
+  проще пересоздать volume. Константы демо-данных — `DEMO_OWNER_PHONE`, `DEMO_BUSINESS_SLUG`,
+  `DEMO_PROMO_CODE`, `DEMO_WEBHOOK_URL`, `DEMO_WEBHOOK_SECRET`, `DEMO_API_KEY`.
+- **`pnpm db:migrate`/`db:seed` локально не видят `DATABASE_URL`** — `getEnv()` подхватывает
+  корневой `.env`, если переменная не задана в процессе; переменные окружения процесса имеют
+  приоритет.
+
+## Мутации отклоняются: `403 FORBIDDEN` / Cross-origin [#origin]
+
+- **`403 FORBIDDEN` «Cross-origin request is not allowed»** — `RequestOriginGuard` получил чужой
+  `Origin`/`Referer` или `Sec-Fetch-Site: cross-site`. Проверьте:
+  - `WEB_ORIGIN` совпадает с адресом, с которого открыт web (`http://localhost:3001` по умолчанию);
+  - запросы идут same-origin через nginx `/api` или Vite-прокси;
+  - за обратным прокси передаются `Host`/`X-Forwarded-Host` и `X-Forwarded-Proto`.
+  Серверные клиенты без браузерных заголовков (curl, `mock-external`) допускаются; для отладки
+  можно временно добавить `-H 'Origin: http://localhost:3001'` или вызывать API напрямую без
+  `Origin`.
+- **CORS-ошибка в браузере при прямом обращении к API с другого origin** — CORS разрешён только для
+  `WEB_ORIGIN`; основной путь — прокси `/api` (same-origin). Для отдельного web-origin задайте
+  `WEB_ORIGIN` и пересоберите API.
+
+## Cookie и сессии [#cookies]
+
+- **После входа не сохраняется сессия по HTTPS/hostname** — проверьте `COOKIE_SECURE`: по умолчанию
+  флаг `Secure` включается при `NODE_ENV=production`, а в Compose для локального HTTP задано
+  `COOKIE_SECURE=false`. На `http://localhost` с `COOKIE_SECURE=true` браузер не отправит cookie.
+- **`401 UNAUTHORIZED` при наличии cookie** — истёк срок JWT (30 дней), изменился `SESSION_SECRET`
+  или cookie потеряна; выйдите и войдите заново. JWT stateless: смена `SESSION_SECRET` отзывает все
+  сессии.
+- **`/login` пишет «Код уже запрошен…»** — действует 60-секундный cooldown по телефону
+  (`OTP_RESEND_COOLDOWN`, `details.retryAfterSeconds`); дождитесь окончания или используйте другой
+  телефон.
+
+## Ограничение частоты и лимит тела [#rate-limit]
+
+- **`429 TOO_MANY_REQUESTS` на OTP** — превышен IP-лимит (10 запросов кода или 20 проверок за 15
+  минут). `details.retryAfterSeconds` и заголовок `Retry-After` подскажут ожидание. Счётчик
+  in-memory: перезапуск контейнера API (`docker compose restart api`) сбрасывает его; это ожидаемо
+  для прототипа, в продакшене нужен общий store.
+- **`429 TOO_MANY_REQUESTS` на входящем API** — лимит 60 запросов в минуту на ключ (или IP без
+  ключа). Ключ хешируется SHA-256 для счётчика; разные ключи считаются независимо.
+- **`413 PAYLOAD_TOO_LARGE`** — тело запроса больше `API_BODY_LIMIT_BYTES` (по умолчанию 100 КиБ);
+  уменьшите тело или увеличьте лимит в `.env` и перезапустите API.
+- **`400 VALIDATION_FAILED` «Malformed request body»** — некорректный JSON; фильтр ошибок
+  намеренно скрывает текст парсера и стек. Проверьте `Content-Type: application/json` и синтаксис.
+
+## Интеграции и webhooks [#webhooks]
+
+- **Доставки в `pending`/`failed`** — проверьте, что `WEBHOOK_WORKER_ENABLED` не выключен, смотрите
+  `docker compose logs -f api` (строки `Webhook delivery …`), а для `failed` после 6 попыток —
+  ручной retry в UI/API (`POST .../webhook-deliveries/:deliveryId/retry`).
+- **`mock-external` не получает события** — адрес endpoint'а внутри сети Compose должен быть
+  `http://mock-external:3003/webhooks/booking`, а не `localhost`; сервис `mock-external` должен быть
+  запущен в сети `booking`. Проверьте статус доставки и ответ в журнале.
+- **Все доставки в `mock-external` с невалидной подписью** — секрет endpoint'а в админке и
+  `WEBHOOK_SECRET`/поле «секрет проверки подписи» в `mock-external` должны совпадать (демо-значение
+  `whsec_demo_integration_secret_0001`). Невалидная подпись пишется в журнал со статусом `invalid`
+  и не обрабатывается — это ожидаемая защита.
+- **Входящий API возвращает `401 INVALID_API_KEY`** — ключ не передан, неизвестен или отозван в
+  админке; после создания/отзыва ключа обновите `X-Api-Key` в `mock-external` или клиенте.
+- **`409 IDEMPOTENCY_KEY_REUSED`** — тот же `Idempotency-Key` отправлен с другим телом, бронью или
+  действием. Для нового действия используйте новый ключ; для повтора того же запроса — тот же ключ
+  и то же тело (получите `Idempotency-Replayed: true`).
+- **`mock-external` потерял журнал/настройки** — состояние хранится в памяти и сбрасывается при
+  рестарте контейнера; измените настройки заново или используйте демо-значения seed.
+
+## Документация и проверки [#docs]
+
+- **`/docs` не открывается или 404 на странице** — пересоберите `docs` (`docker compose up -d
+  --build docs`); контент лежит в `apps/docs/content/docs`, новые страницы должны быть добавлены в
+  `meta.json` соответствующего раздела.
+- **TSDoc-ссылка ведёт в никуда** — проверьте якорь `## Заголовок [#anchor]` на странице Fumadocs и
+  пересоберите документацию; при переносе раздела обновляйте `@link` в том же коммите.
+- **`pnpm lint` падает на `noNestedTernary`** — замените вложенный `?:` на `if/else`, `switch` или
+  функцию-маппер; правило включено как `error` в `biome.json`.
+- **Тесты не проходят после изменения логики** — запустите `pnpm --filter @booking/api test` и
+  `pnpm --filter @booking/contracts test`; подробности покрытия и ручной smoke-чек-лист — в
+  [Тестировании](/docs/testing).

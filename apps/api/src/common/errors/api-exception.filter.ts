@@ -71,14 +71,27 @@ export class ApiExceptionFilter implements ExceptionFilter {
 
     if (exception instanceof HttpException) {
       const httpStatus = exception.getStatus();
+      let message = this.extractHttpExceptionMessage(exception);
+      if (httpStatus === 413) {
+        message = 'Request body is too large';
+      } else if (httpStatus === 400) {
+        message = 'Malformed request body';
+      } else if (httpStatus === 415) {
+        message = 'Unsupported request content type';
+      }
       return {
         httpStatus,
         errorBody: {
           code: getGenericErrorCodeForHttpStatus(httpStatus),
-          message: this.extractHttpExceptionMessage(exception),
+          message,
           requestId,
         },
       };
+    }
+
+    const bodyParserError = this.toBodyParserApiError(exception, requestId);
+    if (bodyParserError !== null) {
+      return bodyParserError;
     }
 
     return {
@@ -86,6 +99,65 @@ export class ApiExceptionFilter implements ExceptionFilter {
       errorBody: {
         code: 'INTERNAL_ERROR',
         message: 'Internal server error',
+        requestId,
+      },
+    };
+  }
+
+  private toBodyParserApiError(
+    exception: unknown,
+    requestId: string,
+  ): { httpStatus: number; errorBody: ApiError } | null {
+    if (typeof exception !== 'object' || exception === null) {
+      return null;
+    }
+    const errorRecord = exception as Record<string, unknown>;
+    let rawStatus: number | undefined;
+    if (typeof errorRecord.status === 'number') {
+      rawStatus = errorRecord.status;
+    } else if (typeof errorRecord.statusCode === 'number') {
+      rawStatus = errorRecord.statusCode;
+    }
+    if (rawStatus === undefined || rawStatus < 400 || rawStatus >= 500) {
+      return null;
+    }
+
+    const errorType = typeof errorRecord.type === 'string' ? errorRecord.type : '';
+    if (errorType === 'entity.too.large' || rawStatus === 413) {
+      return {
+        httpStatus: 413,
+        errorBody: {
+          code: 'PAYLOAD_TOO_LARGE',
+          message: 'Request body is too large',
+          requestId,
+        },
+      };
+    }
+    if (errorType === 'entity.parse.failed' || rawStatus === 400) {
+      return {
+        httpStatus: 400,
+        errorBody: {
+          code: 'VALIDATION_FAILED',
+          message: 'Malformed request body',
+          requestId,
+        },
+      };
+    }
+    if (rawStatus === 415) {
+      return {
+        httpStatus: 415,
+        errorBody: {
+          code: 'VALIDATION_FAILED',
+          message: 'Unsupported request content type',
+          requestId,
+        },
+      };
+    }
+    return {
+      httpStatus: rawStatus,
+      errorBody: {
+        code: getGenericErrorCodeForHttpStatus(rawStatus),
+        message: 'Invalid request body',
         requestId,
       },
     };

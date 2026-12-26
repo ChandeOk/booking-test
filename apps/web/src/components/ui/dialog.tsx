@@ -78,7 +78,7 @@ export function DialogContent({
       {...contentProps}
       className={mergeClassName(
         cn(
-          'fixed top-1/2 left-1/2 z-50 w-[min(92vw,32rem)] -translate-x-1/2 -translate-y-1/2 rounded-card border border-border bg-card p-lg text-card-foreground shadow-xl',
+          'fixed top-1/2 left-1/2 z-50 max-h-[90vh] w-[min(92vw,32rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-card border border-border bg-card p-lg text-card-foreground shadow-xl',
           popupMotionClassName,
         ),
         className,

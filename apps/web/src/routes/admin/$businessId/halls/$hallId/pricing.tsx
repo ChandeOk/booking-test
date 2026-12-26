@@ -1,8 +1,9 @@
 import { getUncoveredPricingIntervals, type PricingRule } from '@booking/contracts';
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { ArrowLeft, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeft, Pencil, Plus, ReceiptText, Trash2 } from 'lucide-react';
 import { useState } from 'react';
-import { Button, buttonClassName, toast } from '../../../../../components/ui';
+import { CardListLoadingSkeleton } from '../../../../../components/layouts/loading-skeletons';
+import { Button, buttonClassName, EmptyState, toast } from '../../../../../components/ui';
 import { useBusiness } from '../../../../../features/businesses/api';
 import { getHallErrorMessage } from '../../../../../features/halls/hall-error-messages';
 import { useHall } from '../../../../../features/halls/queries';
@@ -119,7 +120,7 @@ function HallPricingPage() {
       ) : null}
 
       {hallQuery.isSuccess && pricingRulesQuery.isPending ? (
-        <p className="text-sm text-muted-foreground">Загружаем правила тарифов…</p>
+        <CardListLoadingSkeleton label="Загружаем правила тарифов…" />
       ) : null}
 
       {pricingRulesQuery.isError ? (
@@ -162,7 +163,7 @@ function HallPricingPage() {
             {actionError === null ? null : (
               <p
                 role="alert"
-                className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+                className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
               >
                 {actionError}
               </p>
@@ -186,16 +187,17 @@ function HallPricingPage() {
             ) : null}
 
             {rules.length === 0 ? (
-              <div className="flex flex-col items-start gap-md rounded-card border border-border bg-card p-lg shadow-sm">
-                <p className="text-sm text-muted-foreground">
-                  У зала пока нет правил тарифов. Добавьте первое правило — например, базовый тариф
-                  для всех дней.
-                </p>
-                <Button onClick={openCreateDialog}>
-                  <Plus aria-hidden="true" className="size-4" />
-                  Добавить правило
-                </Button>
-              </div>
+              <EmptyState
+                icon={ReceiptText}
+                title="Правил тарифов пока нет"
+                description="Добавьте первое правило — например, базовый тариф для всех дней."
+                action={
+                  <Button onClick={openCreateDialog}>
+                    <Plus aria-hidden="true" className="size-4" />
+                    Добавить правило
+                  </Button>
+                }
+              />
             ) : (
               <ul className="flex flex-col gap-sm">
                 {rules.map((pricingRule) => {
@@ -212,7 +214,7 @@ function HallPricingPage() {
                         <div className="flex flex-wrap items-center gap-sm">
                           <h4 className="text-base font-semibold text-foreground">{dayLabel}</h4>
                           {pricingRule.isFallback ? (
-                            <span className="rounded-full bg-primary/10 px-sm py-0.5 text-xs font-medium text-primary">
+                            <span className="rounded-full bg-primary/5 px-sm py-0.5 text-xs font-medium text-primary">
                               Базовый тариф
                             </span>
                           ) : null}

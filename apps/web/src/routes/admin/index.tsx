@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { Building2, Plus, Settings } from 'lucide-react';
-import { buttonClassName } from '../../components/ui';
+import { buttonClassName, EmptyState } from '../../components/ui';
 
 function AdminOverviewPage() {
   const { authSession } = Route.useRouteContext();
@@ -22,15 +22,17 @@ function AdminOverviewPage() {
       </div>
 
       {memberships.length === 0 ? (
-        <div className="mt-md flex flex-col items-start gap-md">
-          <p className="text-sm text-muted-foreground">
-            У вас пока нет бизнеса. Создайте его в онбординге: название и slug, первый зал,
-            расписание и базовый тариф.
-          </p>
-          <Link to="/onboarding" className={buttonClassName()}>
-            Перейти в онбординг
-          </Link>
-        </div>
+        <EmptyState
+          className="mt-md"
+          icon={Building2}
+          title="Бизнесов пока нет"
+          description="Создайте первый бизнес в онбординге: название и короткий адрес ссылки, первый зал, расписание и базовый тариф."
+          action={
+            <Link to="/onboarding" className={buttonClassName()}>
+              Перейти в онбординг
+            </Link>
+          }
+        />
       ) : (
         <ul className="mt-md flex flex-col gap-sm">
           {memberships.map((membership) => (

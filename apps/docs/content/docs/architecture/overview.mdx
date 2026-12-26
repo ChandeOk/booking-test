@@ -108,6 +108,7 @@ HTTP → middleware → guards → StandardSchemaValidationPipe → controller �
 | `setupOpenApi` | `common/openapi/openapi.ts` | `/api/docs` (Swagger UI), `/api/openapi.json`, `/api/openapi.yaml` вне production; Zod-схемы попадают в OpenAPI через Standard JSON Schema |
 | Модуль времени | `common/time/time.ts` (Luxon) | перевод мгновений в таймзону бизнеса и локального времени в UTC, ISO-день недели, минута суток |
 | Tenant-scope | `common/tenant/`, `modules/businesses/businesses.repository.ts` | `TenantScope`, `TenantScopedRepository`, проверка принадлежности сущности бизнесу |
+| Безопасность запросов (этап 10) | `common/security/`, `main.ts` | `RequestOriginGuard`, `RateLimitGuard` + `RateLimitStore`, `helmet`, CORS, лимит тела; см. [Безопасность](/docs/architecture/security) |
 
 Подробности формата ошибок, валидации и OpenAPI — в [справочнике API](/docs/api-reference).
 
@@ -124,6 +125,9 @@ HTTP → middleware → guards → StandardSchemaValidationPipe → controller �
   события с ретраями и идемпотентностью.
 - **Идемпотентность входящего API** (этап 9) — таблица `idempotency_keys` с уникальностью
   `(business_id, key)`.
+- **Надёжность этапа 10** — транзакции, блокировки строк и проверка `status = 'confirmed'` при
+  переносе, graceful shutdown воркера и пула БД, health-check с таймаутом подключения; подробности и
+  таблица гонок — в [Надёжности](/docs/architecture/reliability).
 
 ## Почему монолит и как развивать дальше
 
@@ -153,6 +157,8 @@ HTTP → middleware → guards → StandardSchemaValidationPipe → controller �
 
 - [Доменная модель](/docs/architecture/domain-model)
 - [Мультитенантность](/docs/architecture/multi-tenancy)
+- [Безопасность](/docs/architecture/security)
+- [Надёжность и производительность](/docs/architecture/reliability)
 - [ADR-001 — модульный монолит и мультитенантность](/docs/adr/001-modular-monolith-and-tenancy)
 - [ADR-002 — работа со временем](/docs/adr/002-time-handling)
 - [Справочник API](/docs/api-reference)

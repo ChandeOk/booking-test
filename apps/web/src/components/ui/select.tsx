@@ -47,7 +47,7 @@ export function SelectTrigger({
     <UiSelectTrigger
       {...triggerProps}
       className={mergeClassName(
-        'inline-flex w-full items-center justify-between gap-sm rounded-control border border-border bg-card px-md py-2.5 text-left text-sm text-foreground transition-colors duration-200 hover:border-primary data-open:border-primary data-placeholder:text-muted-foreground data-disabled:cursor-not-allowed data-disabled:opacity-50',
+        'inline-flex min-h-11 w-full items-center justify-between gap-sm rounded-control border border-border bg-card px-md py-2.5 text-left text-sm text-foreground transition-colors duration-200 hover:border-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-open:border-primary data-placeholder:text-muted-foreground data-disabled:cursor-not-allowed data-disabled:opacity-50 sm:min-h-0',
         className,
       )}
     />

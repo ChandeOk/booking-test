@@ -21,14 +21,18 @@ const CLAIM_LEASE_BUFFER_MS = 15_000;
  * tick claims due `pending` rows with `FOR UPDATE SKIP LOCKED` and leases them for one attempt, signs the serialized
  * envelope with the endpoint secret and posts it; `2xx` marks the delivery `delivered`, anything else schedules the
  * next attempt (5 s → 30 s → 2 min → 10 min → 30 min) or moves it to `failed` (dead letter) after 6 attempts. Pending
- * deliveries of a deactivated endpoint are marked `failed` with `Webhook endpoint is inactive`. See
- * {@link http://localhost:3002/docs/integrations/outgoing-webhooks | Outgoing webhooks}.
+ * deliveries of a deactivated endpoint are marked `failed` with `Webhook endpoint is inactive`. Network failures,
+ * timeouts and repository errors are logged and never crash the API; graceful shutdown waits for the in-flight tick.
+ * See {@link http://localhost:3002/docs/integrations/outgoing-webhooks | Outgoing webhooks} and
+ * {@link http://localhost:3002/docs/architecture/reliability#shutdown | Graceful shutdown}.
  */
 @Injectable()
 export class WebhookDeliveryWorker implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WebhookDeliveryWorker.name);
   private intervalHandle: NodeJS.Timeout | undefined;
+  private currentTick: Promise<void> | undefined;
   private isRunning = false;
+  private isShuttingDown = false;
 
   constructor(
     private readonly webhookDeliveriesRepository: WebhookDeliveriesRepository,
@@ -46,7 +50,11 @@ export class WebhookDeliveryWorker implements OnModuleInit, OnModuleDestroy {
     if (!isEnabled) {
       return;
     }
+    this.isShuttingDown = false;
     this.intervalHandle = setInterval(() => {
+      if (this.isShuttingDown) {
+        return;
+      }
       void this.runOnce();
     }, apiEnv.WEBHOOK_WORKER_INTERVAL_MS);
     this.intervalHandle.unref();
@@ -56,28 +64,49 @@ export class WebhookDeliveryWorker implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Stops the interval timer when the application shuts down.
+   * Stops scheduling new ticks and waits for the in-flight tick to finish during graceful shutdown.
    *
-   * @remarks See {@link http://localhost:3002/docs/integrations/outgoing-webhooks#retries | Webhook retries}.
+   * @returns Promise resolved when the current tick (if any) is finished.
+   * @remarks See {@link http://localhost:3002/docs/architecture/reliability#shutdown | Graceful shutdown}.
    */
-  onModuleDestroy(): void {
+  async onModuleDestroy(): Promise<void> {
+    this.isShuttingDown = true;
     if (this.intervalHandle !== undefined) {
       clearInterval(this.intervalHandle);
       this.intervalHandle = undefined;
+    }
+    if (this.currentTick !== undefined) {
+      await this.currentTick;
     }
   }
 
   /**
    * Runs one worker tick: claims and delivers due deliveries until the queue is empty or the batch is not full.
    *
-   * @returns Promise resolved when the tick finishes; overlapping ticks are skipped while a tick is in progress.
+   * @returns Promise resolved when the tick finishes; a call made while a tick is already running awaits the same tick.
    * @remarks Never throws: repository or network errors are logged and retried on the next tick. See {@link http://localhost:3002/docs/integrations/outgoing-webhooks#retries | Webhook retries}.
    */
   async runOnce(): Promise<void> {
     if (this.isRunning) {
+      if (this.currentTick !== undefined) {
+        await this.currentTick;
+      }
       return;
     }
     this.isRunning = true;
+    const tickPromise = this.deliverDueBatch();
+    this.currentTick = tickPromise;
+    try {
+      await tickPromise;
+    } finally {
+      this.isRunning = false;
+      if (this.currentTick === tickPromise) {
+        this.currentTick = undefined;
+      }
+    }
+  }
+
+  private async deliverDueBatch(): Promise<void> {
     try {
       const apiEnv = getEnv();
       while (true) {
@@ -103,8 +132,6 @@ export class WebhookDeliveryWorker implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       const errorDetails = error instanceof Error ? error.stack : String(error);
       this.logger.error('Webhook delivery tick failed', errorDetails);
-    } finally {
-      this.isRunning = false;
     }
   }
 

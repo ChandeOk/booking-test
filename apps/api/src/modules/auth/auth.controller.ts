@@ -8,6 +8,11 @@ import {
 } from '@booking/contracts';
 import { Body, Controller, Get, HttpCode, HttpStatus, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
+import {
+  OTP_REQUEST_RATE_LIMIT,
+  OTP_VERIFY_RATE_LIMIT,
+} from '../../common/security/rate-limit.config';
+import { RateLimit } from '../../common/security/rate-limit.decorator';
 import type { RequestActor } from '../../common/tenant/tenant-scope';
 import { AuthService } from './auth.service';
 import { CurrentUser } from './decorators/current-user.decorator';
@@ -35,6 +40,7 @@ export class AuthController {
    * @remarks See {@link http://localhost:3002/docs/features/auth#flow | OTP flow}.
    */
   @Public()
+  @RateLimit(OTP_REQUEST_RATE_LIMIT)
   @Post('otp/request')
   @HttpCode(HttpStatus.OK)
   requestOtp(
@@ -52,6 +58,7 @@ export class AuthController {
    * @remarks See {@link http://localhost:3002/docs/features/auth#session | Session cookie}.
    */
   @Public()
+  @RateLimit(OTP_VERIFY_RATE_LIMIT)
   @Post('otp/verify')
   @HttpCode(HttpStatus.OK)
   async verifyOtp(

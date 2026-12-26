@@ -9,8 +9,27 @@ describe('parseEnv', () => {
 
     expect(parsedEnv.NODE_ENV).toBe('development');
     expect(parsedEnv.PORT).toBe(3000);
+    expect(parsedEnv.DATABASE_CONNECTION_TIMEOUT_MS).toBe(5_000);
+    expect(parsedEnv.API_BODY_LIMIT_BYTES).toBe(102_400);
     expect(parsedEnv.WEB_ORIGIN).toBe('http://localhost:3001');
     expect(parsedEnv.TEST_OTP_CODE).toBe('0000');
+  });
+
+  it('parses database timeout and request body limit overrides', () => {
+    const parsedEnv = parseEnv({
+      DATABASE_URL: localDatabaseUrl,
+      DATABASE_CONNECTION_TIMEOUT_MS: '2500',
+      API_BODY_LIMIT_BYTES: '2048',
+    });
+
+    expect(parsedEnv.DATABASE_CONNECTION_TIMEOUT_MS).toBe(2_500);
+    expect(parsedEnv.API_BODY_LIMIT_BYTES).toBe(2_048);
+    expect(() =>
+      parseEnv({ DATABASE_URL: localDatabaseUrl, API_BODY_LIMIT_BYTES: '10' }),
+    ).toThrow();
+    expect(() =>
+      parseEnv({ DATABASE_URL: localDatabaseUrl, DATABASE_CONNECTION_TIMEOUT_MS: '0' }),
+    ).toThrow();
   });
 
   it('coerces PORT from a string and keeps an explicit OTP code', () => {

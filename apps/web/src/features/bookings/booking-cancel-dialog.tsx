@@ -10,6 +10,7 @@ import {
   Field,
   FieldDescription,
   FieldLabel,
+  Textarea,
   toast,
 } from '../../components/ui';
 import { formatLocalIntervalInTimeZone } from '../../lib/business-time';
@@ -98,13 +99,12 @@ export function BookingCancelDialog({
         <form className="mt-lg flex flex-col gap-md" noValidate onSubmit={handleSubmit}>
           <Field name="cancelReason">
             <FieldLabel>Причина отмены (необязательно)</FieldLabel>
-            <textarea
+            <Textarea
               name="cancelReason"
               rows={2}
               maxLength={500}
               value={reason}
               placeholder="Например, клиент попросил перенести"
-              className="w-full rounded-control border border-border bg-card px-md py-2.5 text-base text-foreground transition-colors duration-200 placeholder:text-muted-foreground focus-visible:border-primary"
               onChange={(event) => setReason(event.target.value)}
             />
             <FieldDescription>До 500 символов, попадёт в событие отмены брони.</FieldDescription>
@@ -113,7 +113,7 @@ export function BookingCancelDialog({
           {formError === null ? null : (
             <p
               role="alert"
-              className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+              className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
             >
               {formError}
             </p>

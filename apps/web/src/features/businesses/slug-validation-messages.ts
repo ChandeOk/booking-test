@@ -9,7 +9,7 @@ import { businessSlugSchema } from '@booking/contracts';
  */
 export function getSlugValidationMessage(rawSlug: string): string | null {
   if (rawSlug.trim() === '') {
-    return 'Укажите slug для публичной ссылки.';
+    return 'Укажите адрес для публичной ссылки.';
   }
   const parsedSlug = businessSlugSchema.safeParse(rawSlug);
   if (parsedSlug.success) {
@@ -17,16 +17,16 @@ export function getSlugValidationMessage(rawSlug: string): string | null {
   }
   const firstIssue = parsedSlug.error.issues[0];
   if (firstIssue === undefined) {
-    return 'Проверьте slug.';
+    return 'Проверьте адрес публичной ссылки.';
   }
   switch (firstIssue.code) {
     case 'too_small':
-      return 'Slug должен содержать минимум 3 символа.';
+      return 'Адрес должен содержать минимум 3 символа.';
     case 'too_big':
-      return 'Slug должен быть не длиннее 40 символов.';
+      return 'Адрес должен быть не длиннее 40 символов.';
     default: {
       if (firstIssue.message.includes('reserved')) {
-        return 'Этот slug зарезервирован системой — выберите другой.';
+        return 'Этот адрес зарезервирован системой — выберите другой.';
       }
       return 'Используйте только латинские буквы, цифры и дефис (без пробелов и подчёркиваний).';
     }

@@ -6,8 +6,23 @@ import type {
   WebhookEventType,
 } from '@booking/contracts';
 import { webhookDeliveryStatusSchema, webhookEventTypeSchema } from '@booking/contracts';
-import { ExternalLink, Pencil, Plus, Power, PowerOff, RefreshCw, RotateCcw } from 'lucide-react';
+import {
+  ExternalLink,
+  Inbox,
+  KeyRound,
+  Pencil,
+  Plus,
+  Power,
+  PowerOff,
+  RefreshCw,
+  RotateCcw,
+  Webhook,
+} from 'lucide-react';
 import { type FormEvent, type ReactNode, useState } from 'react';
+import {
+  CardListLoadingSkeleton,
+  TableLoadingSkeleton,
+} from '../../components/layouts/loading-skeletons';
 import {
   Button,
   Dialog,
@@ -15,6 +30,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogTitle,
+  EmptyState,
   Field,
   FieldDescription,
   FieldError,
@@ -107,17 +123,17 @@ function formatDeliveryAttempts(delivery: WebhookDelivery, businessTimeZone: str
 
 function getDeliveryStatusClassName(status: WebhookDeliveryStatus): string {
   if (status === 'delivered') {
-    return 'rounded-full bg-primary/10 px-sm py-0.5 text-xs font-medium text-primary';
+    return 'rounded-full bg-primary/5 px-sm py-0.5 text-xs font-medium text-primary';
   }
   if (status === 'pending') {
     return 'rounded-full bg-muted px-sm py-0.5 text-xs font-medium text-muted-foreground';
   }
-  return 'rounded-full bg-destructive/10 px-sm py-0.5 text-xs font-medium text-destructive';
+  return 'rounded-full border border-destructive/30 bg-card px-sm py-0.5 text-xs font-medium text-destructive';
 }
 
 /**
- * Admin integrations page: «Webhooks» tab (endpoint CRUD, secret rotation, delivery log with filters, payload dialog and
- * manual redelivery of dead-letter deliveries) and «API-ключи» tab (create with one-time secret, revoke).
+ * Admin integrations page: «Вебхуки» tab (endpoint CRUD, secret rotation, delivery log with filters, payload dialog and
+ * manual redelivery of dead-letter deliveries) and «Ключи доступа» tab (create with one-time secret, revoke).
  *
  * @param props - Business id from the route.
  * @returns Integrations section of the business admin area with a mock-external hint.
@@ -183,12 +199,12 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
       const createdEndpoint = await createWebhookEndpointMutation.mutateAsync(submission);
       setIsEndpointDialogOpen(false);
       setRevealedSecretState({
-        title: 'Webhook endpoint создан',
+        title: 'Вебхук создан',
         description:
           'Скопируйте секрет подписи — он показывается один раз. Им подписываются заголовок X-Webhook-Timestamp и тело запроса (HMAC-SHA256).',
         secrets: [{ label: 'Секрет подписи', value: createdEndpoint.secret }],
       });
-      toast('Webhook endpoint создан', { description: createdEndpoint.url });
+      toast('Вебхук создан', { description: createdEndpoint.url });
       return;
     }
     await updateWebhookEndpointMutation.mutateAsync({
@@ -196,7 +212,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
       endpointPatch: submission,
     });
     setIsEndpointDialogOpen(false);
-    toast('Webhook endpoint обновлён', { description: submission.url });
+    toast('Вебхук обновлён', { description: submission.url });
   }
 
   async function handleRotateSecret(endpoint: WebhookEndpoint): Promise<void> {
@@ -220,7 +236,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
     try {
       if (endpoint.isActive) {
         await deactivateWebhookEndpointMutation.mutateAsync(endpoint.id);
-        toast('Webhook endpoint деактивирован', {
+        toast('Вебхук деактивирован', {
           description: 'Новые события не отправляются; журнал доставок сохранён.',
         });
       } else {
@@ -228,7 +244,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
           endpointId: endpoint.id,
           endpointPatch: { isActive: true },
         });
-        toast('Webhook endpoint активирован', { description: endpoint.url });
+        toast('Вебхук активирован', { description: endpoint.url });
       }
     } catch (error) {
       setWebhookActionError(getIntegrationErrorMessage(error));
@@ -259,12 +275,12 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
       const createdKey = await createApiKeyMutation.mutateAsync({ name: trimmedName });
       setApiKeyName('');
       setRevealedSecretState({
-        title: 'API-ключ создан',
+        title: 'Ключ доступа создан',
         description:
           'Скопируйте ключ и передайте внешней системе в заголовке X-Api-Key. Полностью ключ показывается один раз; в списке останется только префикс.',
         secrets: [{ label: 'X-Api-Key', value: createdKey.secret }],
       });
-      toast('API-ключ создан', { description: createdKey.apiKey.name });
+      toast('Ключ доступа создан', { description: createdKey.apiKey.name });
     } catch (error) {
       setApiKeyError(getIntegrationErrorMessage(error));
     }
@@ -274,7 +290,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
     setApiKeyError(null);
     try {
       await revokeApiKeyMutation.mutateAsync(apiKey.id);
-      toast('API-ключ отозван', { description: `${apiKey.name} · ${apiKey.keyPrefix}…` });
+      toast('Ключ доступа отозван', { description: `${apiKey.name} · ${apiKey.keyPrefix}…` });
     } catch (error) {
       setApiKeyError(getIntegrationErrorMessage(error));
     }
@@ -282,9 +298,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
 
   let endpointsContent: ReactNode;
   if (webhookEndpointsQuery.isPending) {
-    endpointsContent = (
-      <p className="text-sm text-muted-foreground">Загружаем webhook endpoints…</p>
-    );
+    endpointsContent = <CardListLoadingSkeleton label="Загружаем вебхуки…" count={2} />;
   } else if (webhookEndpointsQuery.isError) {
     endpointsContent = (
       <div className="rounded-card border border-border bg-card p-lg shadow-sm">
@@ -305,17 +319,23 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
     );
   } else if (endpoints.length === 0) {
     endpointsContent = (
-      <div className="flex flex-col items-start gap-md rounded-card border border-dashed border-border bg-card p-lg shadow-sm">
-        <p className="text-sm text-muted-foreground">
-          Webhook endpoints пока не настроены. Создайте endpoint с URL{' '}
-          <code className="rounded bg-muted px-1 text-xs">{MOCK_WEBHOOK_URL}</code> — и события
-          бронирований начнут приходить в mock-external.
-        </p>
-        <Button onClick={openCreateEndpointDialog}>
-          <Plus aria-hidden="true" className="size-4" />
-          Добавить endpoint
-        </Button>
-      </div>
+      <EmptyState
+        icon={Webhook}
+        title="Вебхуки пока не настроены"
+        description={
+          <>
+            Создайте вебхук с адресом{' '}
+            <code className="rounded bg-muted px-1 text-xs">{MOCK_WEBHOOK_URL}</code> — и события
+            бронирований начнут приходить во внешнюю систему.
+          </>
+        }
+        action={
+          <Button onClick={openCreateEndpointDialog}>
+            <Plus aria-hidden="true" className="size-4" />
+            Добавить вебхук
+          </Button>
+        }
+      />
     );
   } else {
     endpointsContent = (
@@ -338,7 +358,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
                   <span
                     className={
                       endpoint.isActive
-                        ? 'rounded-full bg-primary/10 px-sm py-0.5 text-xs font-medium text-primary'
+                        ? 'rounded-full bg-primary/5 px-sm py-0.5 text-xs font-medium text-primary'
                         : 'rounded-full bg-muted px-sm py-0.5 text-xs font-medium text-muted-foreground'
                     }
                   >
@@ -402,7 +422,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
 
   let deliveriesContent: ReactNode;
   if (webhookDeliveriesQuery.isPending) {
-    deliveriesContent = <p className="text-sm text-muted-foreground">Загружаем журнал доставок…</p>;
+    deliveriesContent = <TableLoadingSkeleton label="Загружаем журнал доставок…" />;
   } else if (webhookDeliveriesQuery.isError) {
     deliveriesContent = (
       <div className="rounded-card border border-border bg-card p-lg shadow-sm">
@@ -423,12 +443,11 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
     );
   } else if (deliveries.length === 0) {
     deliveriesContent = (
-      <div className="rounded-card border border-dashed border-border bg-card p-lg shadow-sm">
-        <p className="text-sm text-muted-foreground">
-          Доставок пока нет. Создайте, перенесите или отмените бронь — события появятся здесь и
-          будут отправлены активным endpoint&apos;ам.
-        </p>
-      </div>
+      <EmptyState
+        icon={Inbox}
+        title="Доставок пока нет"
+        description="Создайте, перенесите или отмените бронь — события появятся здесь и будут отправлены активным вебхукам."
+      />
     );
   } else {
     deliveriesContent = (
@@ -437,7 +456,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
           <thead className="border-b border-border bg-muted/60 text-xs text-muted-foreground uppercase">
             <tr>
               <th className="px-md py-sm font-semibold">Событие</th>
-              <th className="px-md py-sm font-semibold">Endpoint</th>
+              <th className="px-md py-sm font-semibold">Адрес назначения</th>
               <th className="px-md py-sm font-semibold">Статус</th>
               <th className="px-md py-sm font-semibold">Попытки</th>
               <th className="px-md py-sm font-semibold">Когда</th>
@@ -456,7 +475,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
                     <code>{delivery.eventType}</code>
                   </span>
                   <span className="block text-xs text-muted-foreground">
-                    created {formatIntegrationDateTime(delivery.createdAt, businessTimeZone)}
+                    создано {formatIntegrationDateTime(delivery.createdAt, businessTimeZone)}
                   </span>
                 </td>
                 <td className="max-w-64 px-md py-sm align-top">
@@ -495,7 +514,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
                 <td className="px-md py-sm align-top">
                   <div className="flex flex-wrap gap-sm">
                     <Button variant="ghost" size="sm" onClick={() => setViewingDelivery(delivery)}>
-                      Payload
+                      Содержимое
                     </Button>
                     {delivery.status === 'failed' ? (
                       <Button
@@ -522,7 +541,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
 
   let apiKeysContent: ReactNode;
   if (apiKeysQuery.isPending) {
-    apiKeysContent = <p className="text-sm text-muted-foreground">Загружаем API-ключи…</p>;
+    apiKeysContent = <CardListLoadingSkeleton label="Загружаем ключи доступа…" count={2} />;
   } else if (apiKeysQuery.isError) {
     apiKeysContent = (
       <div className="rounded-card border border-border bg-card p-lg shadow-sm">
@@ -543,12 +562,11 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
     );
   } else if (apiKeys.length === 0) {
     apiKeysContent = (
-      <div className="rounded-card border border-dashed border-border bg-card p-lg shadow-sm">
-        <p className="text-sm text-muted-foreground">
-          API-ключей пока нет. Создайте ключ и передайте его внешней системе в заголовке{' '}
-          <code className="rounded bg-muted px-1 text-xs">X-Api-Key</code>.
-        </p>
-      </div>
+      <EmptyState
+        icon={KeyRound}
+        title="Ключей доступа пока нет"
+        description="Создайте ключ и передайте его внешней системе в заголовке X-Api-Key."
+      />
     );
   } else {
     apiKeysContent = (
@@ -564,7 +582,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
                 <span
                   className={
                     apiKey.revokedAt === null
-                      ? 'rounded-full bg-primary/10 px-sm py-0.5 text-xs font-medium text-primary'
+                      ? 'rounded-full bg-primary/5 px-sm py-0.5 text-xs font-medium text-primary'
                       : 'rounded-full bg-muted px-sm py-0.5 text-xs font-medium text-muted-foreground'
                   }
                 >
@@ -610,14 +628,16 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
       <div>
         <h2 className="text-lg font-semibold text-foreground">Интеграции</h2>
         <p className="mt-xs text-sm text-muted-foreground">
-          Исходящие webhooks бронирований с подписью HMAC-SHA256, ретраями и журналом доставок;
-          входящий API со сменой статуса и отменой брони по API-ключу и Idempotency-Key.
+          Исходящие вебхуки бронирований с электронной подписью, повторными попытками и журналом
+          доставок; входящий API со сменой статуса и отменой брони по ключу доступа и ключу
+          идемпотентности.
         </p>
       </div>
 
       <div className="rounded-card border border-border bg-muted/50 p-md text-sm text-muted-foreground">
         <p>
-          Для демонстрации двустороннего обмена поднимите <code>apps/mock-external</code>:{' '}
+          Для демонстрации двустороннего обмена поднимите имитацию внешней системы{' '}
+          <code>apps/mock-external</code>:{' '}
           <a
             href={MOCK_EXTERNAL_URL}
             target="_blank"
@@ -627,9 +647,10 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
             {MOCK_EXTERNAL_URL}
             <ExternalLink aria-hidden="true" className="size-3.5" />
           </a>
-          . URL webhook-endpoint внутри сети Compose —{' '}
+          . Адрес приёма событий внутри сети Docker Compose —{' '}
           <code className="rounded bg-card px-1 text-xs">{MOCK_WEBHOOK_URL}</code>; секрет подписи и
-          API-ключ скопируйте отсюда в настройки mock-external (или используйте демо-значения seed).
+          ключ доступа скопируйте отсюда в настройки имитации (или используйте демонстрационные
+          значения из начальных данных).
         </p>
         <p className="mt-xs">
           Пошаговый сценарий:{' '}
@@ -639,7 +660,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
             rel="noreferrer"
             className="font-medium text-primary hover:underline"
           >
-            документация «Mock внешняя система»
+            документация «Имитация внешней системы»
           </a>
           .
         </p>
@@ -647,15 +668,15 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
 
       <Tabs defaultValue="webhooks">
         <TabsList aria-label="Разделы интеграций">
-          <TabsTab value="webhooks">Webhooks</TabsTab>
-          <TabsTab value="api-keys">API-ключи</TabsTab>
+          <TabsTab value="webhooks">Вебхуки</TabsTab>
+          <TabsTab value="api-keys">Ключи доступа</TabsTab>
         </TabsList>
 
         <TabsPanel value="webhooks" className="flex flex-col gap-lg">
           <div className="flex flex-col gap-md">
             <div className="flex flex-wrap items-start justify-between gap-md">
               <div>
-                <h3 className="text-base font-semibold text-foreground">Webhook endpoints</h3>
+                <h3 className="text-base font-semibold text-foreground">Вебхуки</h3>
                 <p className="mt-xs text-sm text-muted-foreground">
                   Подписанные POST-запросы на URL при создании, переносе и отмене брони. Секрет
                   показывается один раз при создании и ротации.
@@ -663,14 +684,14 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
               </div>
               <Button onClick={openCreateEndpointDialog}>
                 <Plus aria-hidden="true" className="size-4" />
-                Добавить endpoint
+                Добавить вебхук
               </Button>
             </div>
 
             {webhookActionError === null ? null : (
               <p
                 role="alert"
-                className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+                className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
               >
                 {webhookActionError}
               </p>
@@ -684,8 +705,8 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
               <div>
                 <h3 className="text-base font-semibold text-foreground">Журнал доставок</h3>
                 <p className="mt-xs text-sm text-muted-foreground">
-                  Ретраи: 5 с → 30 с → 2 мин → 10 мин → 30 мин, максимум 6 попыток; после этого
-                  доставка получает статус «Ошибка (dead letter)» и доступна для ручного повтора.
+                  Повторные попытки: 5 с → 30 с → 2 мин → 10 мин → 30 мин, максимум 6 попыток; после
+                  этого доставка получает статус «Ошибка доставки» и доступна для ручного повтора.
                 </p>
               </div>
               <div className="flex flex-wrap items-end gap-sm">
@@ -754,7 +775,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
         <TabsPanel value="api-keys" className="flex flex-col gap-lg">
           <div className="flex flex-col gap-md">
             <div>
-              <h3 className="text-base font-semibold text-foreground">API-ключи</h3>
+              <h3 className="text-base font-semibold text-foreground">Ключи доступа</h3>
               <p className="mt-xs text-sm text-muted-foreground">
                 Ключи аутентифицируют входящие запросы внешних систем по заголовку{' '}
                 <code className="rounded bg-muted px-1 text-xs">X-Api-Key</code>. В базе хранится
@@ -789,7 +810,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
               </Field>
               <Button type="submit" disabled={createApiKeyMutation.isPending}>
                 <Plus aria-hidden="true" className="size-4" />
-                {createApiKeyMutation.isPending ? 'Создаём…' : 'Создать API-ключ'}
+                {createApiKeyMutation.isPending ? 'Создаём…' : 'Создать ключ доступа'}
               </Button>
             </form>
           </div>
@@ -827,7 +848,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
         >
           <DialogBackdrop />
           <DialogContent>
-            <DialogTitle>Доставка webhook</DialogTitle>
+            <DialogTitle>Доставка вебхука</DialogTitle>
             <DialogDescription>
               {WEBHOOK_EVENT_LABELS[viewingDelivery.eventType]} ({viewingDelivery.eventType}) ·{' '}
               {WEBHOOK_DELIVERY_STATUS_LABELS[viewingDelivery.status]}
@@ -835,13 +856,13 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
             <div className="mt-md flex flex-col gap-md">
               <dl className="grid gap-sm text-sm sm:grid-cols-2">
                 <div className="rounded-control border border-border bg-background px-md py-2">
-                  <dt className="text-xs text-muted-foreground">Event ID</dt>
+                  <dt className="text-xs text-muted-foreground">Идентификатор события</dt>
                   <dd className="break-all font-mono text-xs text-foreground">
                     {viewingDelivery.eventId}
                   </dd>
                 </div>
                 <div className="rounded-control border border-border bg-background px-md py-2">
-                  <dt className="text-xs text-muted-foreground">Endpoint</dt>
+                  <dt className="text-xs text-muted-foreground">Адрес назначения</dt>
                   <dd className="break-all font-mono text-xs text-foreground">
                     {endpointUrlById.get(viewingDelivery.endpointId) ?? viewingDelivery.endpointId}
                   </dd>
@@ -880,7 +901,7 @@ export function IntegrationsPage({ businessId }: IntegrationsPageProps) {
                 </div>
               </dl>
               <div>
-                <p className="text-sm font-medium text-foreground">Payload (конверт события)</p>
+                <p className="text-sm font-medium text-foreground">Содержимое события</p>
                 <pre className="mt-xs max-h-80 overflow-auto rounded-control border border-border bg-muted p-md font-mono text-xs whitespace-pre-wrap text-foreground">
                   {formatIntegrationJson(viewingDelivery.payload)}
                 </pre>

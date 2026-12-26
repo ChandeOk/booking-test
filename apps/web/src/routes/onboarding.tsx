@@ -18,6 +18,7 @@ import {
   FieldError,
   FieldLabel,
   Input,
+  Textarea,
 } from '../components/ui';
 import { sessionQueryOptions } from '../features/auth/session';
 import { UserMenu } from '../features/auth/user-menu';
@@ -38,7 +39,7 @@ import {
 } from '../lib/money';
 
 const ONBOARDING_STEPS = [
-  { id: 'business', title: 'Бизнес', description: 'Название и slug' },
+  { id: 'business', title: 'Бизнес', description: 'Название и адрес' },
   { id: 'hall', title: 'Первый зал', description: 'Название и вместимость' },
   { id: 'schedule', title: 'Расписание', description: 'Дни и часы работы' },
   { id: 'pricing', title: 'Базовый тариф', description: 'Ставка за час' },
@@ -146,11 +147,11 @@ function OnboardingPage() {
   if (localSlugMessage !== null) {
     slugAvailabilityContent = <FieldError>{localSlugMessage}</FieldError>;
   } else if (availabilityQuery.isFetching) {
-    slugAvailabilityContent = <FieldDescription>Проверяем доступность slug…</FieldDescription>;
+    slugAvailabilityContent = <FieldDescription>Проверяем доступность адреса…</FieldDescription>;
   } else if (isSlugTaken) {
-    slugAvailabilityContent = <FieldError>Этот slug уже занят — выберите другой.</FieldError>;
+    slugAvailabilityContent = <FieldError>Этот адрес уже занят — выберите другой.</FieldError>;
   } else if (availabilityQuery.data?.available === true) {
-    slugAvailabilityContent = <FieldDescription>Slug свободен.</FieldDescription>;
+    slugAvailabilityContent = <FieldDescription>Адрес свободен.</FieldDescription>;
   }
 
   function handleBusinessNameChange(nextName: string): void {
@@ -207,9 +208,9 @@ function OnboardingPage() {
       nextFieldErrors.name = 'Название должно быть не длиннее 120 символов.';
     }
     if (normalizedSlug === null) {
-      nextFieldErrors.slug = localSlugMessage ?? 'Проверьте slug.';
+      nextFieldErrors.slug = localSlugMessage ?? 'Проверьте адрес публичной ссылки.';
     } else if (isSlugTaken) {
-      nextFieldErrors.slug = 'Этот slug уже занят — выберите другой.';
+      nextFieldErrors.slug = 'Этот адрес уже занят — выберите другой.';
     }
 
     setBusinessFieldErrors(nextFieldErrors);
@@ -366,7 +367,7 @@ function OnboardingPage() {
       {stepError === null ? null : (
         <p
           role="alert"
-          className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+          className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
         >
           {stepError}
         </p>
@@ -381,7 +382,7 @@ function OnboardingPage() {
           <div>
             <h2 className="text-lg font-semibold text-foreground">Название и публичная ссылка</h2>
             <p className="mt-xs text-sm text-muted-foreground">
-              После этого шага бизнес уже будет создан — его название, slug и таймзону можно
+              После этого шага бизнес уже будет создан — его название, адрес ссылки и таймзону можно
               изменить в настройках.
             </p>
           </div>
@@ -403,7 +404,7 @@ function OnboardingPage() {
           </Field>
 
           <Field name="businessSlug">
-            <FieldLabel>Slug публичной ссылки</FieldLabel>
+            <FieldLabel>Адрес публичной ссылки</FieldLabel>
             <Input
               name="businessSlug"
               value={slugText}
@@ -440,12 +441,12 @@ function OnboardingPage() {
         <section className="flex flex-col gap-md rounded-card border border-border bg-card p-lg shadow-sm">
           <h2 className="text-lg font-semibold text-foreground">Бизнес создан</h2>
           <p className="text-sm text-foreground">
-            «{createdBusiness.name}» — slug{' '}
+            «{createdBusiness.name}» — адрес{' '}
             <code className="text-primary">{createdBusiness.slug}</code>, таймзона{' '}
             {createdBusiness.timezone}.
           </p>
           <p className="text-sm text-muted-foreground">
-            Название, slug и таймзону можно изменить позже в настройках бизнеса.
+            Название, адрес ссылки и таймзону можно изменить позже в настройках бизнеса.
           </p>
           <div className="flex flex-wrap justify-end gap-sm">
             <Link to="/admin" className={buttonClassName({ variant: 'ghost' })}>
@@ -498,13 +499,12 @@ function OnboardingPage() {
 
           <Field name="hallDescription">
             <FieldLabel>Описание</FieldLabel>
-            <textarea
+            <Textarea
               name="hallDescription"
               rows={3}
               value={hallDescription}
               placeholder="Что есть в зале: сцена, проектор, звук…"
               aria-invalid={hallFieldErrors.description !== undefined}
-              className="w-full rounded-control border border-border bg-card px-md py-2.5 text-base text-foreground transition-colors duration-200 placeholder:text-muted-foreground focus-visible:border-primary"
               onChange={(event) => setHallDescription(event.target.value)}
             />
             <FieldDescription>Необязательно, до 500 символов.</FieldDescription>
@@ -653,7 +653,7 @@ function OnboardingPage() {
 
       {stepId === 'done' && createdBusiness !== null ? (
         <section className="flex flex-col items-start gap-md rounded-card border border-border bg-card p-lg shadow-sm">
-          <span className="flex size-10 items-center justify-center rounded-full bg-primary/10 text-primary">
+          <span className="flex size-10 items-center justify-center rounded-full bg-primary/5 text-primary">
             <CheckCircle2 aria-hidden="true" className="size-6" />
           </span>
           <div>

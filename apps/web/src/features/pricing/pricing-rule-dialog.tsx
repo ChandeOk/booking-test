@@ -331,7 +331,7 @@ export function PricingRuleDialog({
           {formError === null ? null : (
             <p
               role="alert"
-              className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+              className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
             >
               {formError}
             </p>

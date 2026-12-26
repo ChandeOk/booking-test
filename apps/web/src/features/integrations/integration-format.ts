@@ -20,7 +20,7 @@ export const WEBHOOK_EVENT_LABELS: Record<WebhookEventType, string> = {
 export const WEBHOOK_DELIVERY_STATUS_LABELS: Record<WebhookDeliveryStatus, string> = {
   pending: 'Ожидает',
   delivered: 'Доставлено',
-  failed: 'Ошибка (dead letter)',
+  failed: 'Ошибка доставки',
 };
 
 /**

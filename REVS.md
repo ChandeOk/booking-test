@@ -493,3 +493,38 @@
   «Принятые решения»), `packages/contracts`, `apps/api`, `apps/mock-external`, `apps/web`, `apps/docs`,
   `AGENTS.md`, `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-9): integrations, webhooks and mock external`
   (`f95e3c8`).
+
+### 16. Переход к этапу 10 — надёжность, безопасность и UX-полировка (26.12.2026, 12:04–12:20 UTC)
+
+- **Правка пользователя:** «Ознакомься с .md файлами проекта. и перейди к этапу 10 roadmap».
+- **Что сделано (решения этапа 10 зафиксированы в «Принятых решениях» `ROADMAP.md`):**
+  - безопасность: глобальные `RequestOriginGuard` (`Origin`/`Referer`/`Sec-Fetch-Site`, `403 FORBIDDEN`),
+    `RateLimitGuard` + in-memory sliding-window (`otp-request` 10/15 мин на IP, `otp-verify` 20/15 мин
+    на IP, `incoming-api` 60/мин на SHA-256 `X-Api-Key` или IP, `429 TOO_MANY_REQUESTS` +
+    `Retry-After`), `helmet` с CSP без `upgrade-insecure-requests`, CORS только для `WEB_ORIGIN`,
+    лимит тела `API_BODY_LIMIT_BYTES` (100 КиБ) и новый код `PAYLOAD_TOO_LARGE` (413), санитизация
+    `400/413/415`, `trust proxy` только для локальных/приватных прокси, аудит tenant isolation и
+    таблица негативных проверок в доках;
+  - надёжность: таймаут пула PostgreSQL `DATABASE_CONNECTION_TIMEOUT_MS` и `pool.on('error')`,
+    graceful shutdown воркера с ожиданием текущего тика, `rescheduleWithEvent` с блокировкой строки
+    `FOR UPDATE` и проверкой `status = 'confirmed'`, маппинг гонки уникального кода промокода в
+    `409 PROMO_CODE_TAKEN`, тесты sender/worker/filter/health/repository/guard; проверки миграций с
+    нуля, идемпотентности seed, планов запросов, гонок и недоступности Postgres/mock-external;
+  - UX: ревизия по `ui-ux-pro-max` (домены `ux`, `style`, `typography`, `chart`, стек `html-tailwind`
+    и чек-лист `MASTER.md`), перевод видимых англицизмов на русский, контраст токенов (ошибки/
+    бейджи/hover ≥ 4.5:1), `Skeleton` + скелетоны страниц, `EmptyState`, `Alert`, обёртки `Textarea`
+    и `Checkbox` на UI SDK, `RootErrorPage` (`errorComponent`), `defaultPendingComponent`, мобильные
+    touch-targets 44px, прокрутка длинных диалогов, aria-label слотов календаря, витрина новых
+    компонентов на `/ui-kit`; отклонения от `MASTER.md` обоснованы в `contributing#ux-audit`;
+  - документация: Fumadocs `architecture/security`, `architecture/reliability`, `testing`,
+    `troubleshooting`; обновлены `index`, `getting-started`, `api-reference`, `contributing`,
+    `architecture/overview`, `features/auth`, `integrations/incoming-api`, `AGENTS.md`.
+- **Проверено:** `pnpm lint`, `pnpm typecheck`, `pnpm test` (248 API + 36 contracts + 14 mock = 298),
+  `pnpm build`; `docker compose up --build`; чистый запуск после `down -v` (15 таблиц, 5 миграций,
+  seed идемпотентен); сквозной smoke-сценарий, гонки, `curl`-проверки безопасности, headless Chrome
+  (1440px/375px, без горизонтального скролла и JS-ошибок), недоступность Postgres (503 за ~5 с и
+  восстановление) и `mock-external` (доставка повторена после возврата), перезапуск compose с
+  сохранением данных.
+- **Где отражено:** `ROADMAP.md` (этап 10 отмечен завершённым), `packages/contracts`, `apps/api`,
+  `apps/web`, `apps/docs`, `AGENTS.md`, `TIME_LOG.md`, `AI_USAGE.md`, коммит
+  `feat(stage-10): security, reliability and UX polish`.

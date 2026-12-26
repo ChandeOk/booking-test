@@ -124,6 +124,10 @@ export function calculateBookingPrice(bookingInterval, pricingRules) {
 | `apps/api/src/modules/promo-codes/*`, `packages/contracts/src/promo.ts`, `apps/web/src/features/promo-codes/*`, `apps/web/src/routes/admin/$businessId/promo-codes.tsx` | `/docs/features/promo-codes` (`#model`, `#discount-types`, `#eligibility`, `#booking`, `#limits`, `#reschedule`, `#release`, `#api`, `#errors`, `#frontend`) |
 | `apps/api/src/modules/integrations/*`, `packages/contracts/src/integration.ts`, `apps/web/src/features/integrations/*`, `apps/web/src/routes/admin/$businessId/integrations.tsx` | `/docs/integrations/outgoing-webhooks` (`#events`, `#payload`, `#outbox`, `#signature`, `#retries`, `#dead-letter`, `#api`, `#errors`, `#frontend`) |
 | `apps/mock-external/**` (webhooks, store, UI, incoming client) | `/docs/integrations/mock-external` (`#launch`, `#setup`, `#ui`, `#scenario`, `#api`), `/docs/integrations/incoming-api` (`#auth`, `#endpoints`, `#transitions`, `#idempotency`, `#api`, `#errors`) |
+| `apps/api/src/common/security/*`, `apps/api/src/main.ts` (helmet, CORS, body limit) | `/docs/architecture/security` (`#auth`, `#origin-check`, `#rate-limiting`, `#headers`, `#validation`, `#tenant-isolation`, `#limitations`) |
+| `apps/api/src/database/database.service.ts`, `apps/api/src/modules/integrations/webhook-delivery.worker.ts`, репозитории с транзакциями | `/docs/architecture/reliability` (`#transactions`, `#integrity`, `#outbox`, `#indexes`, `#races`, `#health`, `#shutdown`, `#observability`) |
+| Тесты и ручные проверки (`*.spec.ts`, smoke-чек-лист) | `/docs/testing` (`#unit`, `#manual`, `#smoke`, `#races`, `#plans`, `#seed`) |
+| `apps/web/src/components/layouts/loading-skeletons.tsx`, `components/ui/{skeleton,empty-state}`, `routes/__root.tsx` | `/docs/contributing#ux-audit`, `/docs/contributing#tailwind-and-ui-sdk` |
 | `apps/api/src/modules/auth/*`, `apps/web/src/features/auth/*`, `apps/web/src/routes/login.tsx` | `/docs/features/auth` (`#flow`, `#limits`, `#session`, `#guards`, `#public-routes`, `#frontend`) |
 | `packages/contracts/src/*` | `/docs/api-reference#contracts` (таблица контрактов), `/docs/architecture/domain-model` |
 | `apps/web/src/components/ui/**` | `/docs/contributing#tailwind-and-ui-sdk` |
@@ -219,11 +223,48 @@ TSDoc в том же коммите.
 классами и TSDoc, добавьте пример на `/ui-kit`. Если компонента нет в UI SDK — соберите его на
 поведениях из `@ui-sdk/core` (см. раздел `core.md` документации пакета), не пишите ARIA вручную.
 
+## UX-ревизия этапа 10 [#ux-audit]
+
+Ревизия проведена по скиллу `ui-ux-pro-max`: поиск по доменам `ux`, `style`, `typography`, `chart`
+и стек-рекомендациям `html-tailwind`, плюс пре-деливери чек-лист из
+`design-system/hall-booking/MASTER.md`.
+
+Что проверено и исправлено:
+
+| Находка | Что сделано |
+| --- | --- |
+| Нет глобального `errorComponent` и скелетонов загрузки, текстовые «Загружаем…» без `aria-busy` | добавлен `RootErrorPage` (`errorComponent` корневого маршрута), `defaultPendingComponent` с задержкой 150 мс, компоненты `Skeleton` и набор скелетонов страниц; тексты загрузки заменены на `role="status"` + `aria-busy` + `sr-only` |
+| Пустые состояния были только текстом и не везде | добавлен `EmptyState` с иконкой и действием; применён к бизнесам, залам, тарифам, промокодам, вебхукам, доставкам, ключам доступа, календарю, личному кабинету и публичной странице |
+| Контраст текста ошибок и бейджей ниже 4.5:1 (`destructive` на `bg-destructive/10` ≈ 4.13, `primary` на `/10` ≈ 4.49, hover-кнопки ≈ 4.3) | ошибки и destructive-бейджи переведены на `bg-card` + `border-destructive/30` (4.83:1), primary-бейджи на `bg-primary/5` (4.82:1), hover-кнопки — `/95` (4.58–4.73:1) |
+| Англицизмы и технические подписи в UI (`Slug`, `Webhook endpoint`, `Payload`, `dead letter`, `API-ключ`, `mock-external`, `httpOnly-cookie`, `SaaS`) | видимые тексты переведены на русский: «адрес публичной ссылки», «вебхук», «содержимое события», «ошибка доставки», «ключ доступа», «имитация внешней системы»; технические идентификаторы остаются в `code`-блоках |
+| Длинные диалоги обрезались на мобильных, кнопки `sm` меньше 44px | `DialogContent` получил `max-h-[90vh]` и прокрутку; кнопки и переключатели размера/дат на мобильных имеют `min-h-11` (44px) |
+| Сырые `<textarea>` и `<input type="checkbox">` вне `components/ui` | добавлены обёртки `Textarea` и `Checkbox`/`CheckboxIndicator` на UI SDK; формы отмены, зала и онбординга используют `Textarea`, форма вебхука — `Checkbox` |
+| `Tab`/`Select`/`Checkbox` не имели явного focus-ring в классах | добавлены `focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring` (глобальный `:focus-visible` сохранён) |
+| Свободные слоты календаря не имели доступного имени для недоступных ячеек | добавлены `aria-label` «Свободный слот» / «Недоступный слот»; группы кнопок имеют `fieldset`/`legend` |
+| `z-index` был разрознен | зафиксирована шкала: `10` — блоки броней, `20` — закреплённая ось/линия времени, `40` — backdrop, `50` — dialog/popover/select/tooltip/toast |
+
+Обоснованные отклонения от `MASTER.md`:
+
+- **Основные кнопки — синие `primary`, а не оранжевые из примера `.btn-primary`.** В MASTER
+  акцент `#EA580C` помечен как CTA, но белый текст на нём даёт контраст 3.56:1 (< 4.5); токен
+  `on-accent` — чёрный (5.9:1). Чтобы сохранить единый спокойный Swiss-стиль и AA-контраст,
+  основной вариант кнопок использует `primary #2563EB` с белым текстом (5.17:1), а акцент
+  остаётся для линии текущего времени, предупреждений и декоративных деталей.
+- **Слоты календаря — 28px по высоте.** Это плотная временная сетка с шагом 30 минут; увеличение
+  до 44px ломает обзор дня. Ячейки занимают всю ширину колонки зала, имеют подпись и доступны с
+  клавиатуры; на мобильном показывается дневной режим с одной датой.
+- **Шрифт Plus Jakarta Sans и токены** взяты из `MASTER.md` без изменений; тёмная тема не
+  добавлялась (MASTER запрещает dark mode by default).
+
+Проверка в браузере (headless Chrome) и ручной чек-лист — в [Тестировании](/docs/testing#smoke).
+
 ## Frontend-соглашения [#frontend-conventions]
 
 - Маршруты — файлы в `apps/web/src/routes` (file-based TanStack Router; `routeTree.gen.ts`
   генерируется плагином и коммитится). Корневой маршрут `__root.tsx` содержит общий layout,
-  `ToastRegion` и devtools (только в dev).
+  `ToastRegion`, `notFoundComponent`, `errorComponent` с повтором и devtools (только в dev);
+  `router.tsx` задаёт `defaultPendingComponent` и задержку показа скелетона (`pendingMs: 150`,
+  `pendingMinMs: 300`), чтобы не мигать при быстрых переходах.
 - Серверное состояние — TanStack Query: `QueryClient` создаётся `createAppQueryClient()`
   (`staleTime` 30 c, один retry, без refetch по фокусу окна). Query-ключи и мутации группируются по
   фиче; после мутаций инвалидируйте связанные запросы.

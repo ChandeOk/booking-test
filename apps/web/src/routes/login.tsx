@@ -6,6 +6,7 @@ import {
   Button,
   Field,
   FieldDescription,
+  FieldError,
   FieldLabel,
   Input,
   OtpInput,
@@ -171,11 +172,7 @@ function LoginPage() {
               <FieldDescription>
                 Российский номер: +7 (900) 000-00-00. Тестовый код подтверждения — 0000.
               </FieldDescription>
-              {phoneError === null ? null : (
-                <p role="alert" className="text-sm text-destructive">
-                  {phoneError}
-                </p>
-              )}
+              {phoneError === null ? null : <FieldError>{phoneError}</FieldError>}
             </Field>
             <Button type="submit" className="w-full" disabled={requestOtpMutation.isPending}>
               {requestOtpMutation.isPending ? 'Отправляем код…' : 'Получить код'}
@@ -215,11 +212,7 @@ function LoginPage() {
               </OtpInputGroup>
             </OtpInput>
 
-            {codeError === null ? null : (
-              <p role="alert" className="text-sm text-destructive">
-                {codeError}
-              </p>
-            )}
+            {codeError === null ? null : <FieldError>{codeError}</FieldError>}
 
             <Button type="submit" className="w-full" disabled={verifyOtpMutation.isPending}>
               {verifyOtpMutation.isPending ? 'Проверяем код…' : 'Войти'}
@@ -247,7 +240,7 @@ function LoginPage() {
 
       <p className="flex items-center justify-center gap-xs text-xs text-muted-foreground">
         <ShieldCheck aria-hidden="true" className="size-4" />
-        Сессия хранится в httpOnly-cookie и действует 30 дней
+        Сессия защищена и действует 30 дней
       </p>
     </div>
   );

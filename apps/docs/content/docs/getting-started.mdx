@@ -75,6 +75,8 @@ Docker Compose использует `${VAR:-default}` и передаёт пер
 | `DOCS_PORT` | `3002` | проброс порта docs на хост |
 | `MOCK_EXTERNAL_PORT` | `3003` | проброс порта mock-external на хост |
 | `DATABASE_URL` | `postgresql://booking:booking@localhost:5432/booking` | локальный запуск API вне Docker; внутри Compose подменяется на хост `postgres` |
+| `DATABASE_CONNECTION_TIMEOUT_MS` | `5000` | таймаут подключения пула PostgreSQL (мс); health-check отвечает `503`, если БД недоступна |
+| `API_BODY_LIMIT_BYTES` | `102400` | лимит JSON/urlencoded тела запроса в байтах (100 КиБ); превышение → `413 PAYLOAD_TOO_LARGE` |
 | `PORT` | `3000` | порт API при локальном запуске |
 | `NODE_ENV` | `development` | режим API |
 | `WEB_ORIGIN` | `http://localhost:3001` | разрешённый origin для CORS API |
@@ -97,9 +99,16 @@ Docker Compose использует `${VAR:-default}` и передаёт пер
 Каркас NestJS (`apps/api`):
 
 - глобальный префикс `/api`;
-- CORS для origin из `WEB_ORIGIN` с поддержкой credentials;
-- graceful shutdown (`enableShutdownHooks`);
-- подключение к PostgreSQL через `pg` Pool и Drizzle ORM (`DatabaseService`);
+- CORS только для origin из `WEB_ORIGIN` с поддержкой credentials и ограниченным списком методов/заголовков;
+- `helmet` (CSP и базовые заголовки безопасности), лимит тела `API_BODY_LIMIT_BYTES`, доверие
+  только локальным/приватным прокси (`trust proxy`) для корректного IP в rate limiting;
+- глобальные `RequestOriginGuard` (проверка `Origin`/`Referer`/`Sec-Fetch-Site` на мутациях) и
+  `RateLimitGuard` (OTP и входящий API); подробности — в
+  [Безопасности](/docs/architecture/security#rate-limiting);
+- graceful shutdown (`enableShutdownHooks`), закрытие пула PostgreSQL и ожидание текущего тика
+  воркера webhooks;
+- подключение к PostgreSQL через `pg` Pool (таймаут `DATABASE_CONNECTION_TIMEOUT_MS`) и Drizzle ORM
+  (`DatabaseService`);
 - `requestContextMiddleware` — `X-Request-Id` (входящий или UUID), заголовок ответа и JSON
   access-log по каждому запросу;
 - глобальный `StandardSchemaValidationPipe` (Zod-схемы из `@booking/contracts` через `schema` в
@@ -126,7 +135,8 @@ pnpm --filter @booking/api build   # сборка в apps/api/dist
 ```
 
 если запрос `SELECT 1` к PostgreSQL прошёл. При недоступной БД ответ — `503 Service Unavailable`
-с `{ "status": "error", "database": "down", "timestamp": "..." }`. Схема ответа лежит в
+с `{ "status": "error", "database": "down", "timestamp": "..." }`; таймаут подключения ограничен
+`DATABASE_CONNECTION_TIMEOUT_MS`, поэтому health-check не зависает. Схема ответа лежит в
 `packages/contracts` (`healthResponseSchema`).
 
 ## База данных и миграции [#database]
@@ -170,9 +180,9 @@ Seed идемпотентен: повторный запуск ничего не
 `apps/web` — SPA на Vite 8, React 19, TanStack Router (file-based маршруты в `src/routes`),
 TanStack Query, Tailwind CSS 4 и UI SDK:
 
-- `/` — обзор этапа и ссылки на UI-кит и документацию;
-- `/ui-kit` — витрина базовых компонентов `components/ui` (кнопки, поля, диалог, поповер, select,
-  вкладки, toast, tooltip);
+- `/` — обзор возможностей и ссылки на витрину компонентов и документацию;
+- `/ui-kit` — витрина базовых компонентов `components/ui` (кнопки, поля, `Textarea`, `Checkbox`,
+  диалог, поповер, select, вкладки, toast, tooltip, скелетоны, пустые состояния, оповещения);
 - `/api` в dev-режиме проксируется на `VITE_API_PROXY_TARGET` (по умолчанию `http://localhost:3000`).
 
 ```bash
@@ -226,6 +236,9 @@ pnpm --filter @booking/docs build
 | `pnpm db:generate` / `pnpm db:migrate` / `pnpm db:seed` | работа с миграциями и seed в `apps/api` |
 
 ## Диагностика
+
+Типичные проблемы запуска, портов, миграций, Origin/cookie и интеграций собраны на странице
+[Диагностика](/docs/troubleshooting); кратко:
 
 - **Порт занят** (`EADDRINUSE` или ошибка привязки в Docker) — измените `API_PORT`, `WEB_PORT`,
   `DOCS_PORT`, `MOCK_EXTERNAL_PORT` или `POSTGRES_PORT` в `.env`.

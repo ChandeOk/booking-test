@@ -1,0 +1,127 @@
+---
+title: Тестирование и ручные проверки
+description: Unit-тесты доменной логики, ручной smoke-сценарий этапа 10, проверка гонок, миграций, seed, планов запросов и браузерная UX-проверка
+---
+
+В прототипе автоматизированы unit-тесты доменной логики и общих механизмов API (Vitest); сквозные
+сценарии, гонки и миграции проверяются вручную по чек-листу ниже (решение зафиксировано в
+`ROADMAP.md`).
+
+## Unit-тесты [#unit]
+
+Команда: `pnpm test`. Состояние на 26.12.2026: **248 тестов в `apps/api` (40 файлов), 36 в
+`packages/contracts`, 14 в `apps/mock-external`** — всего 298.
+
+| Область | Файлы / что покрыто |
+| --- | --- |
+| Конфигурация и ошибки | `env.spec.ts` (дефолты, таймаут БД, лимит тела), `error-codes.spec.ts`, `api-exception.filter.spec.ts` (доменные, HTTP, body-parser 413/400, скрытие внутренних ошибок) |
+| Валидация и общие механизмы | `validation-exception.factory.spec.ts`, `api-foundation.spec.ts` (Zod-валидация, вырезание лишних ключей, `X-Request-Id`, OpenAPI), `cookie-header.spec.ts`, `tenant-scope.spec.ts`, `time.spec.ts` (включая DST) |
+| Безопасность (этап 10) | `request-origin.spec.ts` (Origin/Referer/Sec-Fetch-Site, same-origin и прокси), `rate-limit.spec.ts` (sliding window, окно, ключи), `rate-limit.guard.spec.ts` (метаданные, 429 + `Retry-After`, независимость API-ключей) |
+| OTP и доступ | `domain/otp.spec.ts` (хеш, TTL, попытки, cooldown, решения), `auth.guard.spec.ts`, `business-member.guard.spec.ts` (чужой бизнес и клиент на админском маршруте → 404), `business-owner.guard.spec.ts` (admin → 403), `auth.controller.spec.ts` (HTTP-поток, cookie-флаги) |
+| Бизнес, залы, расписание | `schedule.spec.ts`, `businesses.controller.spec.ts`, `halls.controller.spec.ts`, `postgres-error.spec.ts` |
+| Тарифы | `domain/quote.spec.ts` (сегменты, half-up, остаток, покрытие), `pricing.controller.spec.ts` (CRUD, конфликты, fallback, админский/публичный quote) |
+| Брони и календарь | `bookings/domain/booking-rules.spec.ts` (интервал, пересечения, статусы, доступность), `client-rules.spec.ts`, `bookings.repository.spec.ts` (маппинг exclusion constraint, отменённая бронь не переносится), `bookings.controller.spec.ts`, `public-me-bookings.controller.spec.ts` |
+| Промокоды | `promo.spec.ts` (процент/фикс, half-up, лимит, минимальная сумма, порядок проверок), `promo-codes.repository.spec.ts` (гонка уникального кода → 409), `promo-codes.controller.spec.ts` |
+| Интеграции | `webhook-signature.spec.ts` (детерминированный HMAC), `webhook-retry.spec.ts`, `webhook-events.spec.ts`, `incoming-rules.spec.ts` (матрица переходов, идемпотентность), `incoming.controller.spec.ts` (HTTP, replay, конфликт, чужие брони, ключи), `integrations.controller.spec.ts`, `webhook-delivery.sender.spec.ts` (2xx/5xx, сеть/таймаут без исключений), `webhook-delivery.worker.spec.ts` (ожидание тика при shutdown, ошибка репозитория не роняет воркер) |
+| Health | `health.controller.spec.ts` (200 `up` и 503 `down`) |
+| Контракты и mock | `packages/contracts/src/contracts.spec.ts` (36), `apps/mock-external` (env, подпись, store: дедупликация, невалидная подпись, входящий клиент) |
+
+## Ручной smoke-сценарий этапа 10 [#smoke]
+
+Проверено 26.12.2026 после чистого запуска (`docker compose down -v` → миграции → seed →
+`docker compose up -d`) через прокси web `/api` (`http://localhost:3001/api`) скриптом и `curl`.
+Сводка результата:
+
+| Шаг | Результат |
+| --- | --- |
+| Вход администратора по OTP `0000`, `/auth/me` | `200`, сессия и членства корректны |
+| Онбординг: проверка slug, создание бизнеса, зала, расписания 10:00–22:00, базового правила и правила воскресенья 10–12 за 2000 ₽/ч | бизнес `201`, зал `201`, расписание `200`, правило `201`; котировка 10:00–11:00 = `200000` коп. |
+| Создание брони | `201`, `confirmed`, `source: admin`, сумма `200000` |
+| Попытка пересечения на тот же слот | `409 BOOKING_SLOT_TAKEN` |
+| Перенос на 11:00–12:00 | `200`, `version: 2`; старый слот свободен, новый занят |
+| Отмена администратором | `200`, `cancelled`; доступность снова `07:00–09:00Z` свободна |
+| Промокод `SMOKE10` (−10 %, лимит 1): скидка, исчерпание лимита, возврат | скидка `20000`, итог `180000`; второй раз `422 PROMO_CODE_LIMIT_REACHED`; после отмены `usedCount: 0` |
+| Публичный профиль и доступность по slug | `200`, только активный зал, без телефонов/персональных данных |
+| Клиент: вход по OTP, публичный quote с промокодом, бронь, `/me/bookings`, отмена | quote `200` (`200000 − 20000 = 180000`); бронь `201` `source: public`, `clientUserId` заполнен; список `upcoming` содержит бронь; отмена `200`, бронь в `cancelled` |
+| Webhook в `mock-external` (Demo Studio, seed endpoint) | обе брони найдены в журнале mock-external; в БД все smoke-доставки `delivered` |
+| Входящий статус `confirmed → completed` с `Idempotency-Key`, повтор, другое тело, неверный ключ | `200 changed: true`; повтор `200` + `Idempotency-Replayed: true` и тот же ответ; `409 IDEMPOTENCY_KEY_REUSED`; `401 INVALID_API_KEY` |
+| Внешняя отмена с `Idempotency-Key` и повтор | `200 changed: true`, `cancelled`; повтор `200` + `Idempotency-Replayed: true` |
+| Перезапуск compose (`docker compose down` → `up -d`) | API `healthy`; брони и версии в PostgreSQL сохранились (`completed`/`cancelled`, `version: 2`), cookie-сессия продолжила работать (`/auth/me` `200`) |
+| Браузерная UX-проверка (headless Chrome, 1440px и 375px) | 15 маршрутов SPA + Swagger UI: ожидаемые русские тексты отрисованы, горизонтального скролла страницы нет, JS-ошибок нет (кроме ожидаемого `404` API на `/book/missing-slug`); `notFoundComponent` корня срабатывает на неизвестный путь |
+
+### Проверка безопасности через `curl` (26.12.2026)
+
+| Проверка | Фактический результат |
+| --- | --- |
+| `GET /api/health` заголовки | присутствуют CSP (без `upgrade-insecure-requests`), COOP/CORP, `Referrer-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`; `X-Powered-By` отсутствует; есть `X-Request-Id` |
+| `POST /api/auth/otp/request` с `Origin: https://evil.example` | `403 FORBIDDEN` «Cross-origin request is not allowed» |
+| Тот же запрос с `Origin: http://localhost:3001` | `200` |
+| CORS preflight с чужим origin | `Access-Control-Allow-Origin: http://localhost:3001` (не эхо чужого origin) |
+| Тело > 100 КиБ | `413 PAYLOAD_TOO_LARGE`, `message: "Request body is too large"` без деталей парсера |
+| Битый JSON | `400 VALIDATION_FAILED`, `message: "Malformed request body"` |
+| 11-й запрос OTP с одного IP за 15 минут | `429 TOO_MANY_REQUESTS`, `details.retryAfterSeconds`, заголовок `Retry-After` |
+| 61-й запрос входящего API с одним (неизвестным) ключом за минуту | `429 TOO_MANY_REQUESTS`, `retryAfterSeconds: 60`; первые 60 — `401 INVALID_API_KEY` |
+| Конкурентный тест того же `Idempotency-Key` | оба `200` с одинаковым телом, версия брони увеличена один раз |
+| Параллельные отмена и перенос | отмена `200`, перенос `409 INVALID_STATUS_TRANSITION`, итоговый статус `cancelled` |
+
+## Проверка гонок [#races]
+
+Выполнены параллельными HTTP-запросами (Python threads) на поднятом Docker Compose:
+
+| Гонка | Результат |
+| --- | --- |
+| Две брони на один слот (`2026-12-29 10:00–11:00` МСК нового зала) | ровно один `201`, второй `409 BOOKING_SLOT_TAKEN`; exclusion-ограничение подтверждено |
+| Два входящих `PATCH .../status` с одним `Idempotency-Key` на одну бронь | оба `200`, тела совпадают, `booking.version = 2` (одно применение), второй ответ помечен `Idempotency-Replayed: true` |
+| Параллельные отмена и перенос одной брони | в прогоне отмена `200`, перенос `409`, бронь `cancelled`; код также допускает последовательность «перенос успел, затем отмена» без потери событий |
+
+## Проверка недоступности зависимостей (26.12.2026)
+
+- Остановка `postgres`: `GET /api/health` вернул `503 { status: "error", database: "down" }` за ~5
+  секунд (таймаут пула), в логах — `Database ping failed` и `Idle PostgreSQL client error`; после
+  запуска `postgres` health снова `200` без перезапуска API.
+- Остановка `mock-external` и создание брони: бронь `201`, API health `200`, доставка осталась
+  `pending` с `attempts: 1`; после запуска `mock-external` воркер доставил её повторной попыткой
+  (`delivered`, `attempts: 2`). Ошибки тика/доставки логируются и не роняют API.
+
+## Миграции с нуля и идемпотентность seed [#seed]
+
+На чистом volume (`docker compose down -v` → `up -d postgres`):
+
+1. `pnpm db:migrate` → `Migrations applied successfully`; в БД 15 таблиц в `public` и 5 записей в
+   `drizzle.__drizzle_migrations` (миграции `0000`–`0004`).
+2. Первый `pnpm db:seed` →
+   `{"users":1,"businesses":1,"memberships":1,"halls":3,"scheduleDays":21,"pricingRules":3,"promoCodes":1,"webhookEndpoints":1,"apiKeys":1}`.
+3. Повторный `pnpm db:seed` → все счётчики `0` (идемпотентно).
+4. `docker compose up -d` поднял API с повторным применением миграций (no-op) и seed-данными.
+
+## Планы ключевых запросов [#plans]
+
+`EXPLAIN (COSTS OFF)` на базе после smoke-прогона (26.12.2026):
+
+| Запрос | План |
+| --- | --- |
+| Брони бизнеса в диапазоне | `Index Scan using bookings_business_starts_at_idx` + `Index Scan using businesses_slug_unique` |
+| Подтверждённые брони зала в диапазоне | `Index Scan using bookings_hall_no_overlap` (GiST exclusion-индекс) |
+| Брони клиента | `Bitmap Index Scan on bookings_client_user_starts_at_idx` → `Bitmap Heap Scan` + сортировка |
+| Выборка due-доставок воркером | `Index Scan using webhook_deliveries_status_next_attempt_idx` |
+| Промокод по `(business_id, code)` | `Index Scan using promo_codes_business_code_unique` |
+| Членства пользователя | `Bitmap Index Scan on business_members_user_idx` |
+
+Все требуемые индексы присутствуют: `bookings_*_starts_at_idx`, `webhook_deliveries_status_next_attempt_idx`,
+`webhook_deliveries_business_created_idx`, `webhook_deliveries_endpoint_idx`,
+`booking_events_*_created_idx`, `promo_codes_business_code_unique`, `business_members_user_idx`,
+`otp_challenges_phone_created_at_idx`, `pricing_rules_hall_fallback_unique`.
+
+## Ручные проверки и команды [#manual]
+
+```bash
+pnpm lint && pnpm typecheck && pnpm test && pnpm build
+docker compose down -v && docker compose up -d --build
+docker compose up -d postgres && pnpm db:migrate && pnpm db:seed && pnpm db:seed
+curl http://localhost:3000/api/health
+# smoke-сценарий, гонки и проверки безопасности — по таблицам выше
+```
+
+При изменении логики бронирования, пересечений, доступности, стоимости, скидок, OTP,
+идемпотентности или безопасности добавляйте unit-тесты в `apps/api` (и контракты в
+`packages/contracts`), а затем повторяйте smoke-чек-лист и обновляйте эту страницу.

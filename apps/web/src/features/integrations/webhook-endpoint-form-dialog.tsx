@@ -7,6 +7,8 @@ import {
 import { type FormEvent, useEffect, useState } from 'react';
 import {
   Button,
+  Checkbox,
+  CheckboxIndicator,
   Dialog,
   DialogBackdrop,
   DialogContent,
@@ -105,7 +107,7 @@ export function WebhookEndpointFormDialog({
     );
     let hasErrors = false;
     if (!parsedUrl.success) {
-      setUrlError('Укажите корректный URL, начинающийся с http:// или https://.');
+      setUrlError('Укажите корректный адрес, начинающийся с http:// или https://.');
       hasErrors = true;
     } else {
       setUrlError(null);
@@ -135,7 +137,7 @@ export function WebhookEndpointFormDialog({
   if (isSubmitting) {
     submitButtonLabel = 'Сохранение…';
   } else if (isCreateMode) {
-    submitButtonLabel = 'Создать endpoint';
+    submitButtonLabel = 'Создать вебхук';
   }
 
   return (
@@ -149,17 +151,15 @@ export function WebhookEndpointFormDialog({
     >
       <DialogBackdrop />
       <DialogContent>
-        <DialogTitle>
-          {isCreateMode ? 'Новый webhook endpoint' : 'Изменить webhook endpoint'}
-        </DialogTitle>
+        <DialogTitle>{isCreateMode ? 'Новый вебхук' : 'Изменить вебхук'}</DialogTitle>
         <DialogDescription>
-          Платформа отправит подписанные POST-запросы на URL при наступлении выбранных событий.
+          Платформа отправит подписанные POST-запросы на адрес при наступлении выбранных событий.
           Секрет подписи показывается один раз при создании и ротации.
         </DialogDescription>
 
         <form className="mt-lg flex flex-col gap-md" noValidate onSubmit={handleSubmit}>
           <Field name="webhookEndpointUrl">
-            <FieldLabel>URL endpoint</FieldLabel>
+            <FieldLabel>Адрес приёма событий</FieldLabel>
             <Input
               name="webhookEndpointUrl"
               type="url"
@@ -175,7 +175,8 @@ export function WebhookEndpointFormDialog({
               }}
             />
             <FieldDescription>
-              Для демонстрации с mock-external: {DEFAULT_ENDPOINT_URL} (внутри сети Docker Compose).
+              Для демонстрации с имитацией внешней системы: {DEFAULT_ENDPOINT_URL} (внутри сети
+              Docker Compose).
             </FieldDescription>
             {urlError === null ? null : <FieldError>{urlError}</FieldError>}
           </Field>
@@ -188,15 +189,17 @@ export function WebhookEndpointFormDialog({
                 htmlFor={`webhookEvent-${eventOption}`}
                 className="flex cursor-pointer items-start gap-sm text-sm text-foreground"
               >
-                <input
+                <Checkbox
                   id={`webhookEvent-${eventOption}`}
                   name="webhookEndpointEvents"
-                  type="checkbox"
-                  className="mt-0.5 size-4 accent-primary disabled:cursor-not-allowed"
+                  value={eventOption}
+                  className="mt-0.5"
                   checked={selectedEvents.includes(eventOption)}
                   disabled={isSubmitting}
-                  onChange={() => toggleEvent(eventOption)}
-                />
+                  onCheckedChange={() => toggleEvent(eventOption)}
+                >
+                  <CheckboxIndicator />
+                </Checkbox>
                 <span>
                   <span className="font-medium">{WEBHOOK_EVENT_LABELS[eventOption]}</span>{' '}
                   <code className="rounded bg-muted px-1 text-xs">{eventOption}</code>
@@ -215,26 +218,26 @@ export function WebhookEndpointFormDialog({
               htmlFor="webhookEndpointIsActive"
               className="flex cursor-pointer items-center gap-sm text-sm font-medium text-foreground"
             >
-              <input
+              <Checkbox
                 id="webhookEndpointIsActive"
                 name="webhookEndpointIsActive"
-                type="checkbox"
-                className="size-4 accent-primary disabled:cursor-not-allowed"
                 checked={isActive}
                 disabled={isSubmitting}
-                onChange={(event) => setIsActive(event.target.checked)}
-              />
-              Endpoint активен
+                onCheckedChange={(isChecked) => setIsActive(isChecked === true)}
+              >
+                <CheckboxIndicator />
+              </Checkbox>
+              Вебхук активен
             </label>
             <p className="text-xs text-muted-foreground">
-              Неактивный endpoint не получает новые события; журнал доставок сохраняется.
+              Неактивный вебхук не получает новые события; журнал доставок сохраняется.
             </p>
           </div>
 
           {formError === null ? null : (
             <p
               role="alert"
-              className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+              className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
             >
               {formError}
             </p>

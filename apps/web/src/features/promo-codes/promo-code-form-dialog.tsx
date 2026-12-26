@@ -349,7 +349,7 @@ export function PromoCodeFormDialog({
             />
             <FieldDescription>
               {isPercentDiscount
-                ? 'Целое число от 1 до 100. Скидка = round half-up(база × процент / 100).'
+                ? 'Целое число от 1 до 100. Скидка — процент от базы с округлением до копейки вверх.'
                 : 'Сумма в рублях больше 0. Скидка = min(сумма, база), итог не бывает отрицательным.'}
             </FieldDescription>
             {fieldErrors.discountValue === undefined ? null : (
@@ -476,7 +476,7 @@ export function PromoCodeFormDialog({
           {formError === null ? null : (
             <p
               role="alert"
-              className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+              className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
             >
               {formError}
             </p>

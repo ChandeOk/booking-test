@@ -15,7 +15,7 @@ function BookingNotFoundPage() {
       <p className="text-sm font-semibold text-primary">404</p>
       <h1 className="text-2xl font-bold text-foreground">Страница бронирования не найдена</h1>
       <p className="text-base text-muted-foreground">
-        Проверьте ссылку вида <code>/book/&lt;slug&gt;</code> или запросите актуальную ссылку у
+        Проверьте ссылку вида <code>/book/&lt;адрес&gt;</code> или запросите актуальную ссылку у
         администратора бизнеса.
       </p>
       <Link to="/" className={buttonClassName()}>

@@ -43,6 +43,8 @@ export function getBookingErrorMessage(error: unknown): string {
       return 'Сессия истекла — войдите заново.';
     case 'NETWORK_ERROR':
       return 'Не удалось связаться с сервером. Проверьте подключение и попробуйте ещё раз.';
+    case 'TOO_MANY_REQUESTS':
+      return 'Слишком много запросов. Подождите немного и попробуйте ещё раз.';
     default:
       return 'Не удалось выполнить операцию с бронью. Попробуйте ещё раз.';
   }

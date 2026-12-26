@@ -12,6 +12,7 @@ import {
   FieldError,
   FieldLabel,
   Input,
+  Textarea,
 } from '../../components/ui';
 import { formatKopecksAsRublesInput, parseRublesToKopecks } from '../../lib/money';
 import { getHallErrorMessage } from './hall-error-messages';
@@ -176,13 +177,12 @@ export function HallFormDialog({ open, mode, hall, onOpenChange, onSubmit }: Hal
 
           <Field name="hallDescription">
             <FieldLabel>Описание</FieldLabel>
-            <textarea
+            <Textarea
               name="hallDescription"
               rows={3}
               value={description}
               placeholder="Что есть в зале: сцена, проектор, звук…"
               aria-invalid={fieldErrors.description !== undefined}
-              className="w-full rounded-control border border-border bg-card px-md py-2.5 text-base text-foreground transition-colors duration-200 placeholder:text-muted-foreground focus-visible:border-primary"
               onChange={(event) => setDescription(event.target.value)}
             />
             <FieldDescription>Необязательно, до 500 символов.</FieldDescription>
@@ -232,7 +232,7 @@ export function HallFormDialog({ open, mode, hall, onOpenChange, onSubmit }: Hal
           {formError === null ? null : (
             <p
               role="alert"
-              className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+              className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
             >
               {formError}
             </p>

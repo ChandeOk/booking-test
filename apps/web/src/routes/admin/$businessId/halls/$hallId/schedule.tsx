@@ -2,6 +2,7 @@ import { type HallSchedule, hallScheduleSchema } from '@booking/contracts';
 import { createFileRoute, Link } from '@tanstack/react-router';
 import { ArrowLeft } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { FormLoadingSkeleton } from '../../../../../components/layouts/loading-skeletons';
 import { Button, buttonClassName, toast } from '../../../../../components/ui';
 import { useBusiness } from '../../../../../features/businesses/api';
 import { getHallErrorMessage } from '../../../../../features/halls/hall-error-messages';
@@ -82,7 +83,7 @@ function HallSchedulePage() {
       ) : null}
 
       {hallQuery.isSuccess && scheduleQuery.isPending ? (
-        <p className="text-sm text-muted-foreground">Загружаем расписание…</p>
+        <FormLoadingSkeleton label="Загружаем расписание…" />
       ) : null}
 
       {scheduleQuery.isError ? (
@@ -127,7 +128,7 @@ function HallSchedulePage() {
           {saveError === null ? null : (
             <p
               role="alert"
-              className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+              className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
             >
               {saveError}
             </p>

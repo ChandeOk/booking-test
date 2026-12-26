@@ -1,8 +1,19 @@
 import type { DiscountType } from '@booking/contracts';
 import { Injectable } from '@nestjs/common';
 import { and, asc, desc, eq } from 'drizzle-orm';
+import { isUniqueViolation } from '../../common/database/postgres-error';
+import { DomainError } from '../../common/errors/domain-error';
 import { DatabaseService } from '../../database/database.service';
 import { type PromoCodeRow, promoCodes } from '../../database/schema';
+
+const PROMO_CODE_UNIQUE_CONSTRAINT = 'promo_codes_business_code_unique';
+
+function mapPromoCodeUniqueViolation(error: unknown): never {
+  if (isUniqueViolation(error, PROMO_CODE_UNIQUE_CONSTRAINT)) {
+    throw new DomainError('PROMO_CODE_TAKEN', 'Promo code is already used in this business');
+  }
+  throw error;
+}
 
 /**
  * Insert values of a promo code row.
@@ -105,29 +116,34 @@ export class PromoCodesRepository {
    *
    * @param promoCodeInput - Insert values of the new promo code.
    * @returns Inserted promo code row.
+   * @throws {DomainError} `PROMO_CODE_TAKEN` when a concurrent request inserted the same code in the business.
    * @remarks `used_count` starts at `0` (`default 0` in the schema). See {@link http://localhost:3002/docs/features/promo-codes#model | Promo code model}.
    */
   async create(promoCodeInput: CreatePromoCodeRowInput): Promise<PromoCodeRow> {
-    const insertedRows = await this.databaseService.db
-      .insert(promoCodes)
-      .values({
-        businessId: promoCodeInput.businessId,
-        code: promoCodeInput.code,
-        discountType: promoCodeInput.discountType,
-        discountValue: promoCodeInput.discountValue,
-        validFrom: promoCodeInput.validFrom,
-        validTo: promoCodeInput.validTo,
-        maxUses: promoCodeInput.maxUses,
-        minBookingAmount: promoCodeInput.minBookingAmount,
-        isActive: promoCodeInput.isActive,
-      })
-      .returning();
+    try {
+      const insertedRows = await this.databaseService.db
+        .insert(promoCodes)
+        .values({
+          businessId: promoCodeInput.businessId,
+          code: promoCodeInput.code,
+          discountType: promoCodeInput.discountType,
+          discountValue: promoCodeInput.discountValue,
+          validFrom: promoCodeInput.validFrom,
+          validTo: promoCodeInput.validTo,
+          maxUses: promoCodeInput.maxUses,
+          minBookingAmount: promoCodeInput.minBookingAmount,
+          isActive: promoCodeInput.isActive,
+        })
+        .returning();
 
-    const createdPromoCode = insertedRows[0];
-    if (createdPromoCode === undefined) {
-      throw new Error('Failed to create promo code');
+      const createdPromoCode = insertedRows[0];
+      if (createdPromoCode === undefined) {
+        throw new Error('Failed to create promo code');
+      }
+      return createdPromoCode;
+    } catch (error) {
+      mapPromoCodeUniqueViolation(error);
     }
-    return createdPromoCode;
   }
 
   /**
@@ -137,6 +153,7 @@ export class PromoCodesRepository {
    * @param promoCodeId - Promo code id.
    * @param promoCodeValues - Merged values of the promo code.
    * @returns Updated promo code row or `undefined` when the code does not exist in this business.
+   * @throws {DomainError} `PROMO_CODE_TAKEN` when the new code conflicts with another code of the business.
    * @remarks See {@link http://localhost:3002/docs/features/promo-codes#api | Promo code API}.
    */
   async updateById(
@@ -144,22 +161,26 @@ export class PromoCodesRepository {
     promoCodeId: string,
     promoCodeValues: UpdatePromoCodeRowValues,
   ): Promise<PromoCodeRow | undefined> {
-    const updatedRows = await this.databaseService.db
-      .update(promoCodes)
-      .set({
-        code: promoCodeValues.code,
-        discountType: promoCodeValues.discountType,
-        discountValue: promoCodeValues.discountValue,
-        validFrom: promoCodeValues.validFrom,
-        validTo: promoCodeValues.validTo,
-        maxUses: promoCodeValues.maxUses,
-        minBookingAmount: promoCodeValues.minBookingAmount,
-        isActive: promoCodeValues.isActive,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(promoCodes.businessId, businessId), eq(promoCodes.id, promoCodeId)))
-      .returning();
+    try {
+      const updatedRows = await this.databaseService.db
+        .update(promoCodes)
+        .set({
+          code: promoCodeValues.code,
+          discountType: promoCodeValues.discountType,
+          discountValue: promoCodeValues.discountValue,
+          validFrom: promoCodeValues.validFrom,
+          validTo: promoCodeValues.validTo,
+          maxUses: promoCodeValues.maxUses,
+          minBookingAmount: promoCodeValues.minBookingAmount,
+          isActive: promoCodeValues.isActive,
+          updatedAt: new Date(),
+        })
+        .where(and(eq(promoCodes.businessId, businessId), eq(promoCodes.id, promoCodeId)))
+        .returning();
 
-    return updatedRows[0];
+      return updatedRows[0];
+    } catch (error) {
+      mapPromoCodeUniqueViolation(error);
+    }
   }
 }

@@ -27,6 +27,10 @@ description: Смена статуса и отмена брони внешней
   или некорректный UUID бронь → `404 BOOKING_NOT_FOUND` (существование чужих броней не раскрывается).
 - Отзыв ключа — `DELETE /api/businesses/:businessId/api-keys/:apiKeyId` (`revoked_at = now()`,
   идемпотентно; строка остаётся в списке со статусом «Отозван»).
+- **Ограничение частоты:** глобальный `RateLimitGuard` пропускает не более 60 запросов в минуту на
+  SHA-256 ключа (без заголовка — на IP); превышение → `429 TOO_MANY_REQUESTS`,
+  `details.retryAfterSeconds` и `Retry-After`. Счётчик in-memory на экземпляр API, см.
+  [Безопасность](/docs/architecture/security#rate-limiting).
 
 ## Эндпоинты [#endpoints]
 
@@ -125,6 +129,7 @@ description: Смена статуса и отмена брони внешней
 | `BOOKING_NOT_FOUND` | 404 | бронь не найдена в бизнесе ключа, чужая или `bookingId` не UUID |
 | `INVALID_STATUS_TRANSITION` | 409 | переход из терминального статуса в другой (см. [матрицу](#transitions)) |
 | `IDEMPOTENCY_KEY_REUSED` | 409 | тот же `Idempotency-Key` использован с другим телом, бронью или действием |
+| `TOO_MANY_REQUESTS` | 429 | превышен лимит 60 запросов/минуту на ключ (или IP без ключа); `details.retryAfterSeconds` и `Retry-After` |
 
 ## Примеры [#examples]
 

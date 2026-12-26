@@ -1,10 +1,12 @@
 import type { Booking, FreeInterval, PublicHallDetails } from '@booking/contracts';
 import { Link } from '@tanstack/react-router';
-import { CalendarDays, CheckCircle2, Clock, Users } from 'lucide-react';
+import { Building2, CalendarDays, CalendarX, CheckCircle2, Clock, Users } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
+import { PublicBookingLoadingSkeleton } from '../../components/layouts/loading-skeletons';
 import {
   Button,
   buttonClassName,
+  EmptyState,
   Field,
   FieldDescription,
   FieldLabel,
@@ -14,6 +16,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Skeleton,
 } from '../../components/ui';
 import {
   addLocalDays,
@@ -241,7 +244,13 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
 
   let quoteSummaryContent: ReactNode = null;
   if (quoteQuery.isFetching) {
-    quoteSummaryContent = <p className="mt-xs text-muted-foreground">Считаем стоимость…</p>;
+    quoteSummaryContent = (
+      <div role="status" aria-busy="true" className="mt-xs flex flex-col gap-xs">
+        <span className="sr-only">Считаем стоимость…</span>
+        <Skeleton className="h-7 w-32" />
+        <Skeleton className="h-4 w-44" />
+      </div>
+    );
   } else if (quoteQuery.isError) {
     quoteSummaryContent = (
       <p role="alert" className="mt-xs text-destructive">
@@ -296,11 +305,7 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
   }
 
   if (publicBusinessQuery.isPending) {
-    return (
-      <section className="mx-auto flex w-full max-w-4xl flex-col gap-lg">
-        <p className="text-sm text-muted-foreground">Загружаем страницу бронирования…</p>
-      </section>
-    );
+    return <PublicBookingLoadingSkeleton />;
   }
 
   if (publicBusinessQuery.isError || business === undefined) {
@@ -354,7 +359,7 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
     const confirmedDateLabel = formatLocalDateLong(confirmedLocalDate, businessTimeZone);
     bookingContent = (
       <section className="flex flex-col items-start gap-md rounded-card border border-primary/40 bg-card p-lg shadow-sm">
-        <span className="flex size-10 items-center justify-center rounded-full bg-primary/10 text-primary">
+        <span className="flex size-10 items-center justify-center rounded-full bg-primary/5 text-primary">
           <CheckCircle2 aria-hidden="true" className="size-6" />
         </span>
         <div>
@@ -436,12 +441,23 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
   } else {
     let slotsContent: ReactNode;
     if (availabilityQuery.isPending) {
-      slotsContent = <p className="text-sm text-muted-foreground">Загружаем свободное время…</p>;
+      slotsContent = (
+        <div role="status" aria-busy="true" className="flex flex-col gap-sm">
+          <span className="sr-only">Загружаем свободное время…</span>
+          <Skeleton className="h-4 w-48" />
+          <div className="flex flex-wrap gap-sm">
+            <Skeleton className="h-11 w-20" />
+            <Skeleton className="h-11 w-20" />
+            <Skeleton className="h-11 w-20" />
+            <Skeleton className="h-11 w-20" />
+          </div>
+        </div>
+      );
     } else if (availabilityQuery.isError) {
       slotsContent = (
         <div
           role="alert"
-          className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+          className="rounded-control border border-destructive/30 bg-card px-md py-sm text-sm text-destructive"
         >
           <p>{getBookingErrorMessage(availabilityQuery.error)}</p>
           <Button
@@ -458,9 +474,12 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
       );
     } else if (startOptions.length === 0) {
       slotsContent = (
-        <div className="rounded-control border border-dashed border-border bg-background px-md py-md text-sm text-muted-foreground">
-          На выбранную дату нет свободного времени. Выберите другой день или другой зал.
-        </div>
+        <EmptyState
+          className="bg-background p-md shadow-none"
+          icon={CalendarX}
+          title="Свободного времени нет"
+          description="На выбранную дату всё занято или зал не работает. Выберите другой день или другой зал."
+        />
       );
     } else {
       slotsContent = (
@@ -482,8 +501,8 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
                   }}
                   className={
                     isSelected
-                      ? 'rounded-control border border-primary bg-primary px-md py-2 text-sm font-semibold text-on-primary shadow-sm transition-colors duration-150'
-                      : 'rounded-control border border-border bg-card px-md py-2 text-sm font-medium text-foreground transition-colors duration-150 hover:border-primary hover:text-primary'
+                      ? 'min-h-11 rounded-control border border-primary bg-primary px-md py-2 text-sm font-semibold text-on-primary shadow-sm transition-colors duration-150'
+                      : 'min-h-11 rounded-control border border-border bg-card px-md py-2 text-sm font-medium text-foreground transition-colors duration-150 hover:border-primary hover:text-primary'
                   }
                 >
                   {slotLabel}
@@ -614,10 +633,12 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
           </div>
 
           {business.halls.length === 0 ? (
-            <p className="rounded-control border border-dashed border-border bg-background px-md py-md text-sm text-muted-foreground">
-              У этого бизнеса сейчас нет активных залов для бронирования. Попробуйте позже или
-              свяжитесь с администратором.
-            </p>
+            <EmptyState
+              icon={Building2}
+              title="Бронирование пока недоступно"
+              description="У этого бизнеса сейчас нет активных залов для бронирования. Попробуйте позже или свяжитесь с администратором."
+              className="bg-background shadow-none"
+            />
           ) : null}
         </section>
 
@@ -643,7 +664,7 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
                       <span className="flex items-center justify-between gap-sm">
                         <span className="text-base font-semibold text-foreground">{hall.name}</span>
                         {isSelected ? (
-                          <span className="rounded-full bg-primary/10 px-sm py-0.5 text-xs font-medium text-primary">
+                          <span className="rounded-full bg-primary/5 px-sm py-0.5 text-xs font-medium text-primary">
                             Выбран
                           </span>
                         ) : null}
@@ -700,8 +721,8 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
                         onClick={() => selectDate(localDate)}
                         className={
                           isSelected
-                            ? 'shrink-0 rounded-control border border-primary bg-primary px-md py-2 text-sm font-semibold text-on-primary'
-                            : 'shrink-0 rounded-control border border-border bg-background px-md py-2 text-sm font-medium text-foreground transition-colors duration-150 hover:border-primary'
+                            ? 'min-h-11 shrink-0 rounded-control border border-primary bg-primary px-md py-2 text-sm font-semibold text-on-primary'
+                            : 'min-h-11 shrink-0 rounded-control border border-border bg-background px-md py-2 text-sm font-medium text-foreground transition-colors duration-150 hover:border-primary'
                         }
                       >
                         <span className="inline-flex items-center gap-xs">

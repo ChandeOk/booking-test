@@ -14,7 +14,7 @@ export function getBusinessErrorMessage(error: unknown): string {
 
   switch (error.code) {
     case 'BUSINESS_SLUG_TAKEN':
-      return 'Этот slug уже занят — выберите другой.';
+      return 'Этот адрес уже занят — выберите другой.';
     case 'FORBIDDEN':
       return 'Менять настройки бизнеса может только владелец.';
     case 'BUSINESS_NOT_FOUND':

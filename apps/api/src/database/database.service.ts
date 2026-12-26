@@ -16,15 +16,26 @@ export class DatabaseService implements OnModuleDestroy {
   readonly db: NodePgDatabase<typeof schema>;
 
   constructor() {
-    this.pool = new Pool({ connectionString: getEnv().DATABASE_URL });
+    const apiEnv = getEnv();
+    this.pool = new Pool({
+      connectionString: apiEnv.DATABASE_URL,
+      connectionTimeoutMillis: apiEnv.DATABASE_CONNECTION_TIMEOUT_MS,
+      max: 10,
+      idleTimeoutMillis: 30_000,
+    });
+    this.pool.on('error', (poolError) => {
+      this.logger.error('Idle PostgreSQL client error', poolError.stack);
+    });
     this.db = drizzle(this.pool, { schema });
   }
 
   /**
    * Checks that PostgreSQL accepts queries through the shared pool.
    *
-   * @returns `true` when `SELECT 1` succeeds, `false` otherwise.
-   * @remarks See {@link http://localhost:3002/docs/getting-started#health-check | Health check}.
+   * @returns `true` when `SELECT 1` succeeds, `false` otherwise (including connection timeout).
+   * @remarks The pool uses `DATABASE_CONNECTION_TIMEOUT_MS` (5 s by default), so `/api/health` returns `503` quickly
+   * when PostgreSQL is unreachable. See {@link http://localhost:3002/docs/getting-started#health-check | Health check}
+   * and {@link http://localhost:3002/docs/architecture/reliability#health | Health and degraded modes}.
    */
   async ping(): Promise<boolean> {
     try {
@@ -40,7 +51,8 @@ export class DatabaseService implements OnModuleDestroy {
   /**
    * Closes the connection pool when the Nest application shuts down.
    *
-   * @remarks See {@link http://localhost:3002/docs/getting-started#health-check | Health check}.
+   * @remarks Called by Nest graceful shutdown (`app.enableShutdownHooks()`), waiting for checked-out clients.
+   * See {@link http://localhost:3002/docs/architecture/reliability#shutdown | Graceful shutdown}.
    */
   async onModuleDestroy(): Promise<void> {
     await this.pool.end();

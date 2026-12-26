@@ -34,6 +34,13 @@ export function getAuthErrorMessage(error: unknown): string {
       }
       return `Код уже запрошен. Повторите попытку через ${retryAfterSeconds} с.`;
     }
+    case 'TOO_MANY_REQUESTS': {
+      const retryAfterSeconds = readRetryAfterSeconds(error.details);
+      if (retryAfterSeconds === null) {
+        return 'Слишком много запросов. Повторите попытку чуть позже.';
+      }
+      return `Слишком много запросов. Повторите попытку через ${retryAfterSeconds} с.`;
+    }
     case 'VALIDATION_FAILED':
       return 'Проверьте правильность введённого номера телефона.';
     case 'NETWORK_ERROR':
