@@ -1,3 +1,4 @@
+import type { BusinessMemberRole } from '@booking/contracts';
 import type { ExecutionContext } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import { DomainError } from '../../../common/errors/domain-error';
@@ -14,15 +15,15 @@ function createExecutionContext(request: RequestWithContext): ExecutionContext {
   } as unknown as ExecutionContext;
 }
 
-function createRepository(isMember: boolean): BusinessesRepository {
+function createRepository(membershipRole: BusinessMemberRole | undefined): BusinessesRepository {
   return {
-    isMember: vi.fn(async () => isMember),
+    findMembershipRole: vi.fn(async () => membershipRole),
   } as unknown as BusinessesRepository;
 }
 
 describe('BusinessMemberGuard', () => {
   it('rejects a request without an authenticated actor', async () => {
-    const guard = new BusinessMemberGuard(createRepository(true));
+    const guard = new BusinessMemberGuard(createRepository('owner'));
     const request = { params: { businessId } } as unknown as RequestWithContext;
 
     await expect(guard.canActivate(createExecutionContext(request))).rejects.toMatchObject({
@@ -32,7 +33,7 @@ describe('BusinessMemberGuard', () => {
   });
 
   it('treats a malformed business id as BUSINESS_NOT_FOUND', async () => {
-    const repository = createRepository(true);
+    const repository = createRepository('owner');
     const guard = new BusinessMemberGuard(repository);
     const request = {
       actor,
@@ -43,11 +44,11 @@ describe('BusinessMemberGuard', () => {
       code: 'BUSINESS_NOT_FOUND',
       httpStatus: 404,
     });
-    expect(repository.isMember).not.toHaveBeenCalled();
+    expect(repository.findMembershipRole).not.toHaveBeenCalled();
   });
 
   it('hides foreign businesses behind BUSINESS_NOT_FOUND', async () => {
-    const repository = createRepository(false);
+    const repository = createRepository(undefined);
     const guard = new BusinessMemberGuard(repository);
     const request = { actor, params: { businessId } } as unknown as RequestWithContext;
 
@@ -60,16 +61,25 @@ describe('BusinessMemberGuard', () => {
 
     expect(thrownError).toBeInstanceOf(DomainError);
     expect((thrownError as DomainError).code).toBe('BUSINESS_NOT_FOUND');
-    expect(repository.isMember).toHaveBeenCalledWith(businessId, actor.userId);
+    expect(repository.findMembershipRole).toHaveBeenCalledWith(businessId, actor.userId);
     expect(request.tenantScope).toBeUndefined();
   });
 
-  it('sets the tenant scope for a member', async () => {
-    const repository = createRepository(true);
+  it('sets the tenant scope with the membership role for an owner', async () => {
+    const repository = createRepository('owner');
     const guard = new BusinessMemberGuard(repository);
     const request = { actor, params: { businessId } } as unknown as RequestWithContext;
 
     await expect(guard.canActivate(createExecutionContext(request))).resolves.toBe(true);
-    expect(request.tenantScope).toEqual({ businessId, userId: actor.userId });
+    expect(request.tenantScope).toEqual({ businessId, userId: actor.userId, role: 'owner' });
+  });
+
+  it('sets the tenant scope with the admin role for an administrator', async () => {
+    const repository = createRepository('admin');
+    const guard = new BusinessMemberGuard(repository);
+    const request = { actor, params: { businessId } } as unknown as RequestWithContext;
+
+    await expect(guard.canActivate(createExecutionContext(request))).resolves.toBe(true);
+    expect(request.tenantScope).toEqual({ businessId, userId: actor.userId, role: 'admin' });
   });
 });

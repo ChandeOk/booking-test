@@ -1,3 +1,4 @@
+import type { BusinessMemberRole } from '@booking/contracts';
 import { DomainError } from '../errors/domain-error';
 
 /**
@@ -11,13 +12,14 @@ export interface RequestActor {
 }
 
 /**
- * Tenant context resolved by `BusinessMemberGuard` (stage 3): the business being accessed and the member user.
+ * Tenant context resolved by `BusinessMemberGuard`: the business being accessed, the member user and their role.
  *
- * @remarks Passed to tenant-scoped repositories and services; see {@link http://localhost:3002/docs/architecture/multi-tenancy#tenant-scope | Tenant scope}.
+ * @remarks Passed to tenant-scoped services; `role` lets owner-only routes reject administrators. See {@link http://localhost:3002/docs/architecture/multi-tenancy#tenant-scope | Tenant scope} and {@link http://localhost:3002/docs/features/auth#guards | Auth guards}.
  */
 export interface TenantScope {
   readonly businessId: string;
   readonly userId: string;
+  readonly role: BusinessMemberRole;
 }
 
 /**

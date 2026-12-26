@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { getEnv } from '../../config/env';
@@ -15,8 +15,11 @@ import { UsersRepository } from './users.repository';
  * Authentication module: phone OTP (`0000`), JWT cookie sessions, the global `AuthGuard` (`APP_GUARD`)
  * and the tenant `BusinessMemberGuard` for `:businessId` routes.
  *
- * @remarks See {@link http://localhost:3002/docs/features/auth | Authentication}.
+ * @remarks Marked `@Global()` so tenant modules (`BusinessesModule`, `HallsModule`) can use
+ * `@UseGuards(AuthGuard, BusinessMemberGuard)` without importing `AuthModule` (which imports `BusinessesModule`
+ * for memberships and would otherwise create a circular dependency). See {@link http://localhost:3002/docs/features/auth | Authentication}.
  */
+@Global()
 @Module({
   imports: [
     JwtModule.registerAsync({

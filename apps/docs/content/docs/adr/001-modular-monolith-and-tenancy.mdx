@@ -21,7 +21,7 @@ description: Модульный монолит NestJS с общей БД и об
    `otp_challenges`.
 3. **Изоляция обеспечивается кодом:**
    - `businessId` берётся только из доверенного источника: проверенного членства в запросе
-     (`request.tenantScope`, заполняет `BusinessMemberGuard` на основе `BusinessesRepository.isMember`),
+     (`request.tenantScope`, заполняет `BusinessMemberGuard` на основе `BusinessesRepository.findMembershipRole`),
      slug бизнеса в публичных маршрутах или API-ключа интеграции;
    - каждый запрос к тенантной таблице фильтруется по `business_id`; базовые классы и помощники —
      `TenantScope`, `assertResourceInTenant`, `TenantScopedRepository` (`apps/api/src/common/tenant`);

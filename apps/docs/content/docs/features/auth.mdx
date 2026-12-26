@@ -152,10 +152,17 @@ sequenceDiagram
 - `@CurrentUser()` (`modules/auth/decorators/current-user.decorator.ts`) возвращает `request.actor`
   в параметр контроллера; без актора — `401 UNAUTHORIZED`.
 - **`BusinessMemberGuard`** (`modules/auth/guards/business-member.guard.ts`) — тенантный guard для
-  маршрутов с `:businessId` (подключается в этапе 4 как `@UseGuards(AuthGuard, BusinessMemberGuard)`):
-  проверяет формат UUID, затем `BusinessesRepository.isMember(businessId, userId)`; при отсутствии
-  членства отвечает `404 BUSINESS_NOT_FOUND` (не раскрывает существование чужого бизнеса) и кладёт
-  `{ businessId, userId }` в `request.tenantScope`.
+  маршрутов с `:businessId`; подключается как `@UseGuards(AuthGuard, BusinessMemberGuard)` (этап 4):
+  проверяет формат UUID, затем `BusinessesRepository.findMembershipRole(businessId, userId)`; при
+  отсутствии членства отвечает `404 BUSINESS_NOT_FOUND` (не раскрывает существование чужого бизнеса)
+  и кладёт `{ businessId, userId, role }` в `request.tenantScope` (читается декоратором
+  `@CurrentTenant()`).
+- **`BusinessOwnerGuard`** (`modules/businesses/guards/business-owner.guard.ts`) — проверка
+  `request.tenantScope.role === 'owner'` для настроек бизнеса (`PATCH /api/businesses/:businessId`);
+  `admin` получает `403 FORBIDDEN`.
+- `AuthModule` помечен `@Global()` и экспортирует `AuthGuard`, `BusinessMemberGuard` и
+  `SessionService`: тенантные модули (`BusinessesModule`, `HallsModule`) используют guards без
+  циклического импорта `AuthModule`.
 
 ### Публичные маршруты [#public-routes]
 
@@ -168,8 +175,9 @@ sequenceDiagram
 | `GET /api/docs`, `/api/openapi.json`, `/api/openapi.yaml` (вне production) | документация API (обслуживается Express-слоем Swagger вне Nest-роутера) |
 
 Правило для новых маршрутов: контроллер защищён автоматически; публичный маршрут явно помечается
-`@Public()` с обоснованием в PR/документации. Роли: `owner` и `admin` в `business_members`
-(разграничение прав по ролям добавляется по мере появления операций этапов 4–9).
+`@Public()` с обоснованием в PR/документации. Роли: `owner` и `admin` в `business_members`;
+настройки бизнеса (название, slug, таймзона) доступны только `owner`, залы и расписание — обоим (см.
+[Роли](/docs/features/businesses-and-halls#roles)).
 
 ## Frontend: вход, useSession и guard'ы [#frontend]
 
@@ -178,9 +186,9 @@ sequenceDiagram
 | Маршрут | Guard (`beforeLoad`) | Назначение |
 | --- | --- | --- |
 | `/login` | нет (если сессия уже есть — редирект) | двухшаговая форма: телефон → код |
-| `/admin` и `/admin/` | `ensureQueryData(sessionQueryOptions())`; нет сессии → `/login?redirect=...` | layout админки (шапка с телефоном и «Выйти», навигация-заглушка) и обзор «Ваши бизнесы» |
+| `/admin` и `/admin/**` | `ensureQueryData(sessionQueryOptions())`; нет сессии → `/login?redirect=...` | layout админки (шапка, переключатель бизнесов, «Выйти»), список бизнесов, разделы бизнеса (`/admin/$businessId/halls`, `/schedule`, `/settings`, заглушки `calendar` и `pricing`) |
 | `/account` и `/account/` | то же | layout личного кабинета клиента и заглушка «Мои брони» |
-| `/onboarding` | то же | заглушка онбординга (визард — этап 4) |
+| `/onboarding` | то же | визард создания бизнеса и первого зала (см. [Онбординг](/docs/features/onboarding)) |
 
 Страница `/login` (`apps/web/src/routes/login.tsx`):
 
@@ -234,7 +242,7 @@ sequenceDiagram
 | --- | --- |
 | `apps/api/src/modules/auth/domain/otp.spec.ts` | хеширование и constant-time проверка кода, TTL, лимит попыток, cooldown, `retryAfter`, все ветки `decideOtpVerification` |
 | `apps/api/src/modules/auth/guards/auth.guard.spec.ts` | пропуск `@Public()`, `401` без cookie/с невалидным токеном, установка `request.actor` |
-| `apps/api/src/modules/auth/guards/business-member.guard.spec.ts` | `401` без актора, `404 BUSINESS_NOT_FOUND` для невалидного id и чужого бизнеса, установка `request.tenantScope` |
+| `apps/api/src/modules/auth/guards/business-member.guard.spec.ts` | `401` без актора, `404 BUSINESS_NOT_FOUND` для невалидного id и чужого бизнеса, установка `request.tenantScope` с ролью `owner`/`admin` |
 | `apps/api/src/modules/auth/auth.controller.spec.ts` | HTTP-поток (`@nestjs/testing` + supertest): request → cooldown 429 → неверный код → verify 200 + cookie (`HttpOnly`, `SameSite=Lax`, `Max-Age=2592000`) → `/me` → logout → повторный код; лимит 5 попыток; истёкший код и повторная отправка; членства и повторный вход тем же пользователем; валидация телефона |
 | `apps/api/src/common/http/cookie-header.spec.ts` | парсинг `Cookie`, декодирование, некорректные пары |
 | `packages/contracts/src/contracts.spec.ts` | `normalizePhoneInput`, `phoneInputSchema` в `requestOtpSchema`/`verifyOtpSchema` |

@@ -196,3 +196,51 @@
 - **Где отражено:** `ROADMAP.md` (этап 3 отмечен завершённым), `packages/contracts`, `apps/api`,
   `apps/web`, `apps/docs`, `AGENTS.md`, `TIME_LOG.md`, `AI_USAGE.md`, коммит
   `feat(stage-3): phone OTP auth, sessions and login UI` (`4047db3`).
+
+### 10. Ответы на вопросы по этапу 4 и его реализация (26.12.2026, 09:48–10:07 UTC)
+
+- **Правка пользователя:** «Задавай вопросы и реализуй след этап». Ответы на вопросы:
+  - онбординг — **бизнес создаётся на шаге 1**: «Далее» на шаге «Название и slug» сразу вызывает
+    `POST /api/businesses` (`409 BUSINESS_SLUG_TAKEN` показывается у поля slug); зал с базовым
+    тарифом и расписание создаются на финальном шаге; при прерывании пустой бизнес остаётся в
+    админке, зал можно добавить позже;
+  - роли — **настройки бизнеса (название, slug, таймзона) меняет только `owner`** (`PATCH
+    /api/businesses/:businessId` → `403 FORBIDDEN` для `admin`); залы и расписание доступны обоим
+    участникам;
+  - уникальность имени зала — **без учёта регистра**: проверка `lower(name)` в сервисе +
+    функциональный unique-индекс `halls_business_lower_name_unique` миграцией
+    `0003_hall_name_ci_unique.sql`, ошибка `HALL_NAME_TAKEN`;
+  - несколько бизнесов — **можно**: `/onboarding` доступен всегда, в админке «Добавить бизнес» и
+    переключатель бизнесов при более чем одном членстве.
+- **Что сделано:**
+  - контракты: `packages/contracts/src/slug.ts` (транслитерация, нормализация, генерация slug,
+    reserved-слова, `businessSlugSchema`), `memberBusinessSchema`/`myBusinessesResponseSchema`,
+    схемы `slug-available`, `createDefaultHallSchedule()`;
+  - backend: миграция 0003 и unique `lower(name)`; `BusinessesRepository` + `BusinessesService` +
+    `BusinessesController` (`POST /api/businesses` с транзакцией бизнес + `owner`, `GET /mine`,
+    `GET /slug-available`, `GET/PATCH /:businessId`), `BusinessOwnerGuard`, `TenantScope.role`,
+    `CurrentTenant()`, `AuthModule` `@Global()`; `HallsRepository` + `HallsService` +
+    `HallsController` (CRUD залов, `DELETE` = деактивация, создание зала с дефолтным расписанием и
+    fallback-правилом тарифа, `GET/PUT` расписания); доменные pure-функции расписания на Luxon
+    (`getWorkingIntervalsForDate`, `isIntervalWithinWorkingHours`, `getScheduleValidationIssues`,
+    `assertValidHallSchedule`); `isUniqueViolation`;
+  - frontend: `features/businesses/*` (хуки и ключи TanStack Query, `BusinessSwitcher`,
+    `CopyButton`, сообщения ошибок, генерация/валидация slug, таймзоны), `features/halls/*`
+    (`ScheduleEditor`, `HallFormDialog`, `queries.ts`, время и ошибки), `lib/money.ts`,
+    `ShellNavLink`/`ShellNavStub`; визард `/onboarding` (5 шагов, прогресс, дефолты, проверка
+    доступности slug, частичный повтор сохранения зала/расписания); маршруты
+    `/admin/$businessId/{halls,halls/$hallId/schedule,halls/$hallId/pricing,calendar,settings}`,
+    обновлённые `/admin` и `/admin/$businessId`;
+  - тесты: 43 новых в API (итого 103) + 6 в contracts (итого 24): расписание (границы, закрытый
+    день, дни недели, таймзоны, полночь), slug, `BusinessOwnerGuard`, HTTP-спеки
+    `businesses.controller.spec.ts` и `halls.controller.spec.ts`, `postgres-error.spec.ts`;
+  - документация: `features/onboarding` (новая), `features/businesses-and-halls` и
+    `features/schedule` (наполнены), обновления `api-reference`, `features/index`, `index`,
+    `contributing`, `features/auth`, `architecture/*`, `adr/001`, `AGENTS.md`;
+  - проверки: lint/typecheck/test/build, Docker Compose (curl + SQL по миграции 0003, транзакциям и
+    изоляции), headless Chrome + CDP (онбординг → календарь → залы → расписание → настройки →
+    переключатель бизнесов, роль администратора).
+- **Где отражено:** `ROADMAP.md` (этап 4 отмечен завершённым, добавлено уточнение этапа 4 в
+  «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
+  `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-4): businesses, halls, schedules and onboarding`
+  (`83aacf1`).

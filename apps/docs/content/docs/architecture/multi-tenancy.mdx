@@ -36,11 +36,11 @@ sequenceDiagram
   MW->>AG: request
   AG->>AG: проверка сессии → request.actor { userId, phone }
   AG->>BG: request.actor
-  BG->>R: isMember(businessId из пути, userId)
+  BG->>R: findMembershipRole(businessId из пути, userId)
   R->>DB: SELECT ... WHERE business_id = $1 AND user_id = $2
   DB-->>BG: есть / нет членства
   alt членство есть
-    BG->>C: request.tenantScope = { businessId, userId }
+    BG->>C: request.tenantScope = { businessId, userId, role }
     C->>S: DTO (Zod) + tenantScope
     S->>R: запрос с businessId из tenantScope
     R->>DB: WHERE business_id = $1 ...
@@ -68,19 +68,20 @@ sequenceDiagram
 
 | Компонент | Файл | Назначение |
 | --- | --- | --- |
-| `RequestActor`, `TenantScope` | `apps/api/src/common/tenant/tenant-scope.ts` | типы актора (сессия) и тенантного контекста (`businessId`, `userId`) |
+| `RequestActor`, `TenantScope` | `apps/api/src/common/tenant/tenant-scope.ts` | типы актора (сессия) и тенантного контекста (`businessId`, `userId`, `role`) |
+| `CurrentTenant()` | `apps/api/src/common/tenant/current-tenant.decorator.ts` | декоратор параметра контроллера: достаёт `request.tenantScope`, без guard'а → `401 UNAUTHORIZED` |
 | `assertResourceInTenant(scopeBusinessId, entityBusinessId)` | `apps/api/src/common/tenant/tenant-scope.ts` | бросает `DomainError('NOT_FOUND')`, если сущность вне скоупа |
 | `TenantScopedRepository` | `apps/api/src/common/tenant/tenant-scoped.repository.ts` | базовый класс репозитория одного бизнеса: `scopeBusinessId`, `assertEntityInTenant` |
 | `RequestWithContext` | `apps/api/src/common/http/request-with-context.ts` | `requestId` и `tenantScope` на Express-запросе |
-| `BusinessesRepository` | `apps/api/src/modules/businesses/businesses.repository.ts` | tenant-scoped чтения: `isMember(businessId, userId)`, `listMembershipsForUser(userId)` |
+| `BusinessesRepository` | `apps/api/src/modules/businesses/businesses.repository.ts` | tenant-scoped доступ к `businesses` / `business_members`: `findMembershipRole`, `listMembershipsForUser`, `listMemberBusinesses`, `createWithOwner`, `updateById` |
 
-Unit-тесты этапа 2: `tenant-scope.spec.ts` (доступ к своему бизнесу и `NOT_FOUND` для чужого).
+Unit-тесты: `tenant-scope.spec.ts` (доступ к своему бизнесу и `NOT_FOUND` для чужого),
+`business-member.guard.spec.ts` и `business-owner.guard.spec.ts`.
 
-**Заготовки guard'ов:** цепочка `AuthGuard` (сессия → `request.actor`) →
-`BusinessMemberGuard` (`BusinessesRepository.isMember` → `request.tenantScope` или
-`404 BUSINESS_NOT_FOUND`) реализуется и подключается в **этапе 3**, когда появятся сессии; в
-этапе 2 для неё подготовлены типы, middleware request-id и tenant-scoped репозиторий. До этапа 3
-тенантных HTTP-эндпоинтов в API нет (только `GET /api/health`).
+**Цепочка доступа (этапы 3–4):** глобальный `AuthGuard` (сессия → `request.actor`) →
+`BusinessMemberGuard` (`BusinessesRepository.findMembershipRole` → `request.tenantScope` с ролью
+или `404 BUSINESS_NOT_FOUND`) → при необходимости `BusinessOwnerGuard` (`admin` → `403 FORBIDDEN`
+на настройках бизнеса). Тенантные маршруты этапа 4: `/api/businesses/*`, `/api/businesses/:businessId/halls/*`.
 
 ## Почему общая БД и общая схема
 

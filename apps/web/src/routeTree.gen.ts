@@ -17,6 +17,13 @@ import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as UiKitRouteImport } from './routes/ui-kit'
 import { Route as AccountIndexRouteImport } from './routes/account/index'
 import { Route as AdminIndexRouteImport } from './routes/admin/index'
+import { Route as AdminBusinessIdRouteImport } from './routes/admin/$businessId'
+import { Route as AdminBusinessIdIndexRouteImport } from './routes/admin/$businessId/index'
+import { Route as AdminBusinessIdCalendarRouteImport } from './routes/admin/$businessId/calendar'
+import { Route as AdminBusinessIdSettingsRouteImport } from './routes/admin/$businessId/settings'
+import { Route as AdminBusinessIdHallsIndexRouteImport } from './routes/admin/$businessId/halls/index'
+import { Route as AdminBusinessIdHallsHallIdPricingRouteImport } from './routes/admin/$businessId/halls/$hallId/pricing'
+import { Route as AdminBusinessIdHallsHallIdScheduleRouteImport } from './routes/admin/$businessId/halls/$hallId/schedule'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -58,6 +65,44 @@ const AdminIndexRoute = AdminIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AdminRoute,
 } as any)
+const AdminBusinessIdRoute = AdminBusinessIdRouteImport.update({
+  id: '/$businessId',
+  path: '/$businessId',
+  getParentRoute: () => AdminRoute,
+} as any)
+const AdminBusinessIdIndexRoute = AdminBusinessIdIndexRouteImport.update({
+  id: '/',
+  path: '/',
+  getParentRoute: () => AdminBusinessIdRoute,
+} as any)
+const AdminBusinessIdCalendarRoute = AdminBusinessIdCalendarRouteImport.update({
+  id: '/calendar',
+  path: '/calendar',
+  getParentRoute: () => AdminBusinessIdRoute,
+} as any)
+const AdminBusinessIdSettingsRoute = AdminBusinessIdSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
+  getParentRoute: () => AdminBusinessIdRoute,
+} as any)
+const AdminBusinessIdHallsIndexRoute =
+  AdminBusinessIdHallsIndexRouteImport.update({
+    id: '/halls/',
+    path: '/halls/',
+    getParentRoute: () => AdminBusinessIdRoute,
+  } as any)
+const AdminBusinessIdHallsHallIdPricingRoute =
+  AdminBusinessIdHallsHallIdPricingRouteImport.update({
+    id: '/halls/$hallId/pricing',
+    path: '/halls/$hallId/pricing',
+    getParentRoute: () => AdminBusinessIdRoute,
+  } as any)
+const AdminBusinessIdHallsHallIdScheduleRoute =
+  AdminBusinessIdHallsHallIdScheduleRouteImport.update({
+    id: '/halls/$hallId/schedule',
+    path: '/halls/$hallId/schedule',
+    getParentRoute: () => AdminBusinessIdRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -66,8 +111,15 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
   '/ui-kit': typeof UiKitRoute
+  '/admin/$businessId': typeof AdminBusinessIdRouteWithChildren
   '/account/': typeof AccountIndexRoute
   '/admin/': typeof AdminIndexRoute
+  '/admin/$businessId/calendar': typeof AdminBusinessIdCalendarRoute
+  '/admin/$businessId/settings': typeof AdminBusinessIdSettingsRoute
+  '/admin/$businessId/': typeof AdminBusinessIdIndexRoute
+  '/admin/$businessId/halls/': typeof AdminBusinessIdHallsIndexRoute
+  '/admin/$businessId/halls/$hallId/pricing': typeof AdminBusinessIdHallsHallIdPricingRoute
+  '/admin/$businessId/halls/$hallId/schedule': typeof AdminBusinessIdHallsHallIdScheduleRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -76,6 +128,12 @@ export interface FileRoutesByTo {
   '/ui-kit': typeof UiKitRoute
   '/account': typeof AccountIndexRoute
   '/admin': typeof AdminIndexRoute
+  '/admin/$businessId/calendar': typeof AdminBusinessIdCalendarRoute
+  '/admin/$businessId/settings': typeof AdminBusinessIdSettingsRoute
+  '/admin/$businessId': typeof AdminBusinessIdIndexRoute
+  '/admin/$businessId/halls': typeof AdminBusinessIdHallsIndexRoute
+  '/admin/$businessId/halls/$hallId/pricing': typeof AdminBusinessIdHallsHallIdPricingRoute
+  '/admin/$businessId/halls/$hallId/schedule': typeof AdminBusinessIdHallsHallIdScheduleRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -85,8 +143,15 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
   '/ui-kit': typeof UiKitRoute
+  '/admin/$businessId': typeof AdminBusinessIdRouteWithChildren
   '/account/': typeof AccountIndexRoute
   '/admin/': typeof AdminIndexRoute
+  '/admin/$businessId/calendar': typeof AdminBusinessIdCalendarRoute
+  '/admin/$businessId/settings': typeof AdminBusinessIdSettingsRoute
+  '/admin/$businessId/': typeof AdminBusinessIdIndexRoute
+  '/admin/$businessId/halls/': typeof AdminBusinessIdHallsIndexRoute
+  '/admin/$businessId/halls/$hallId/pricing': typeof AdminBusinessIdHallsHallIdPricingRoute
+  '/admin/$businessId/halls/$hallId/schedule': typeof AdminBusinessIdHallsHallIdScheduleRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -97,10 +162,29 @@ export interface FileRouteTypes {
     | '/login'
     | '/onboarding'
     | '/ui-kit'
+    | '/admin/$businessId'
     | '/account/'
     | '/admin/'
+    | '/admin/$businessId/calendar'
+    | '/admin/$businessId/settings'
+    | '/admin/$businessId/'
+    | '/admin/$businessId/halls/'
+    | '/admin/$businessId/halls/$hallId/pricing'
+    | '/admin/$businessId/halls/$hallId/schedule'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/login' | '/onboarding' | '/ui-kit' | '/account' | '/admin'
+  to:
+    | '/'
+    | '/login'
+    | '/onboarding'
+    | '/ui-kit'
+    | '/account'
+    | '/admin'
+    | '/admin/$businessId/calendar'
+    | '/admin/$businessId/settings'
+    | '/admin/$businessId'
+    | '/admin/$businessId/halls'
+    | '/admin/$businessId/halls/$hallId/pricing'
+    | '/admin/$businessId/halls/$hallId/schedule'
   id:
     | '__root__'
     | '/'
@@ -109,8 +193,15 @@ export interface FileRouteTypes {
     | '/login'
     | '/onboarding'
     | '/ui-kit'
+    | '/admin/$businessId'
     | '/account/'
     | '/admin/'
+    | '/admin/$businessId/calendar'
+    | '/admin/$businessId/settings'
+    | '/admin/$businessId/'
+    | '/admin/$businessId/halls/'
+    | '/admin/$businessId/halls/$hallId/pricing'
+    | '/admin/$businessId/halls/$hallId/schedule'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -180,6 +271,55 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminIndexRouteImport
       parentRoute: typeof AdminRoute
     }
+    '/admin/$businessId': {
+      id: '/admin/$businessId'
+      path: '/$businessId'
+      fullPath: '/admin/$businessId'
+      preLoaderRoute: typeof AdminBusinessIdRouteImport
+      parentRoute: typeof AdminRoute
+    }
+    '/admin/$businessId/': {
+      id: '/admin/$businessId/'
+      path: '/'
+      fullPath: '/admin/$businessId/'
+      preLoaderRoute: typeof AdminBusinessIdIndexRouteImport
+      parentRoute: typeof AdminBusinessIdRoute
+    }
+    '/admin/$businessId/calendar': {
+      id: '/admin/$businessId/calendar'
+      path: '/calendar'
+      fullPath: '/admin/$businessId/calendar'
+      preLoaderRoute: typeof AdminBusinessIdCalendarRouteImport
+      parentRoute: typeof AdminBusinessIdRoute
+    }
+    '/admin/$businessId/settings': {
+      id: '/admin/$businessId/settings'
+      path: '/settings'
+      fullPath: '/admin/$businessId/settings'
+      preLoaderRoute: typeof AdminBusinessIdSettingsRouteImport
+      parentRoute: typeof AdminBusinessIdRoute
+    }
+    '/admin/$businessId/halls/': {
+      id: '/admin/$businessId/halls/'
+      path: '/halls'
+      fullPath: '/admin/$businessId/halls/'
+      preLoaderRoute: typeof AdminBusinessIdHallsIndexRouteImport
+      parentRoute: typeof AdminBusinessIdRoute
+    }
+    '/admin/$businessId/halls/$hallId/pricing': {
+      id: '/admin/$businessId/halls/$hallId/pricing'
+      path: '/halls/$hallId/pricing'
+      fullPath: '/admin/$businessId/halls/$hallId/pricing'
+      preLoaderRoute: typeof AdminBusinessIdHallsHallIdPricingRouteImport
+      parentRoute: typeof AdminBusinessIdRoute
+    }
+    '/admin/$businessId/halls/$hallId/schedule': {
+      id: '/admin/$businessId/halls/$hallId/schedule'
+      path: '/halls/$hallId/schedule'
+      fullPath: '/admin/$businessId/halls/$hallId/schedule'
+      preLoaderRoute: typeof AdminBusinessIdHallsHallIdScheduleRouteImport
+      parentRoute: typeof AdminBusinessIdRoute
+    }
   }
 }
 
@@ -194,11 +334,37 @@ const AccountRouteChildren: AccountRouteChildren = {
 const AccountRouteWithChildren =
   AccountRoute._addFileChildren(AccountRouteChildren)
 
+interface AdminBusinessIdRouteChildren {
+  AdminBusinessIdCalendarRoute: typeof AdminBusinessIdCalendarRoute
+  AdminBusinessIdSettingsRoute: typeof AdminBusinessIdSettingsRoute
+  AdminBusinessIdIndexRoute: typeof AdminBusinessIdIndexRoute
+  AdminBusinessIdHallsIndexRoute: typeof AdminBusinessIdHallsIndexRoute
+  AdminBusinessIdHallsHallIdPricingRoute: typeof AdminBusinessIdHallsHallIdPricingRoute
+  AdminBusinessIdHallsHallIdScheduleRoute: typeof AdminBusinessIdHallsHallIdScheduleRoute
+}
+
+const AdminBusinessIdRouteChildren: AdminBusinessIdRouteChildren = {
+  AdminBusinessIdCalendarRoute: AdminBusinessIdCalendarRoute,
+  AdminBusinessIdSettingsRoute: AdminBusinessIdSettingsRoute,
+  AdminBusinessIdIndexRoute: AdminBusinessIdIndexRoute,
+  AdminBusinessIdHallsIndexRoute: AdminBusinessIdHallsIndexRoute,
+  AdminBusinessIdHallsHallIdPricingRoute:
+    AdminBusinessIdHallsHallIdPricingRoute,
+  AdminBusinessIdHallsHallIdScheduleRoute:
+    AdminBusinessIdHallsHallIdScheduleRoute,
+}
+
+const AdminBusinessIdRouteWithChildren = AdminBusinessIdRoute._addFileChildren(
+  AdminBusinessIdRouteChildren,
+)
+
 interface AdminRouteChildren {
+  AdminBusinessIdRoute: typeof AdminBusinessIdRouteWithChildren
   AdminIndexRoute: typeof AdminIndexRoute
 }
 
 const AdminRouteChildren: AdminRouteChildren = {
+  AdminBusinessIdRoute: AdminBusinessIdRouteWithChildren,
   AdminIndexRoute: AdminIndexRoute,
 }
 

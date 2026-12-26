@@ -3,6 +3,7 @@
   "pages": [
     "index",
     "auth",
+    "onboarding",
     "businesses-and-halls",
     "schedule",
     "pricing",

@@ -56,8 +56,8 @@ flowchart TB
 
 1. **HTTP-обвязка (`common`)** — `requestContextMiddleware` (request-id и access-log),
    глобальный `StandardSchemaValidationPipe` (валидация по схемам из `@booking/contracts`),
-   глобальный `ApiExceptionFilter` (единый формат ошибок), guards (`AuthGuard`,
-   `BusinessMemberGuard` — этап 3).
+   глобальный `ApiExceptionFilter` (единый формат ошибок), guards (`AuthGuard` — глобальный,
+   `BusinessMemberGuard` и `BusinessOwnerGuard` — для тенантных маршрутов).
 2. **Controller** — только разбор параметров (схема через `@Body({ schema })`, `@Query({ schema })`,
    `@Param({ schema })`), вызов сервиса, возврат DTO. Никакой бизнес-логики и SQL.
 3. **Service** — сценарий использования: открывает транзакцию, загружает данные через репозитории,

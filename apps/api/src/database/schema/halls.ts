@@ -35,6 +35,7 @@ export const halls = pgTable(
   },
   (table) => [
     uniqueIndex('halls_business_name_unique').on(table.businessId, table.name),
+    uniqueIndex('halls_business_lower_name_unique').on(table.businessId, sql`lower(${table.name})`),
     index('halls_business_idx').on(table.businessId),
     check('halls_capacity_check', sql`${table.capacity} is null or ${table.capacity} > 0`),
   ],

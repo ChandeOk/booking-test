@@ -1,23 +1,212 @@
 ---
-title: Бизнес, залы и онбординг
-description: Создание бизнеса, управление залами и публичная ссылка (этап 4)
+title: Бизнес, залы и публичная ссылка
+description: Создание бизнеса, роли участников, уникальный slug, CRUD залов и деактивация (этап 4)
 ---
 
-Раздел будет наполнен в **этапе 4**. Контракты — `packages/contracts/src/business.ts` и
-`hall.ts` (`createBusinessSchema`, `updateBusinessSchema`, `businessSchema`, `businessMembershipSchema`,
-`createHallSchema`, `updateHallSchema`, `hallSchema`, `publicHallSchema`), таблицы — `businesses`,
-`business_members`, `halls`.
+Этап 4 закрывает требование 3.1 (`DESC.md`): администратор создаёт бизнес, несколько залов и
+получает уникальную публичную ссылку `/book/<slug>`. Все тенантные данные изолированы по
+`business_id` и доступны только участникам бизнеса.
 
-Планируемое поведение:
+Контракты — `packages/contracts/src/business.ts`, `hall.ts`, `slug.ts`; таблицы — `businesses`,
+`business_members`, `halls`, `hall_schedules`, `pricing_rules`. Расписание вынесено на отдельную
+страницу [Расписание залов](/docs/features/schedule), визард — на [Онбординг](/docs/features/onboarding).
 
-- `POST /api/businesses` — создание бизнеса и членства `owner` в одной транзакции;
-  `slug` уникален (`BUSINESS_SLUG_TAKEN`), таймзона по умолчанию `Europe/Moscow`;
-- `GET /api/businesses/mine` — бизнесы пользователя для переключателя;
-- `GET/PATCH /api/businesses/:businessId` — чтение и изменение названия, slug, таймзоны;
-- CRUD залов: имя уникально в пределах бизнеса (`HALL_NAME_TAKEN`), удаление — деактивация
-  (`is_active = false`); при создании зала создаются расписание по умолчанию и базовое тарифное
-  правило (ставка из `baseHourlyRate` или `DEFAULT_BASE_HOURLY_RATE` = 1500 ₽/час);
-- публичная ссылка — `http://localhost:3001/book/<slug>`;
-- UI: визард онбординга, список залов, настройки бизнеса.
+## API [#api]
 
-См. также [Расписание](/docs/features/schedule) и [Доменная модель](/docs/architecture/domain-model).
+Все маршруты требуют cookie-сессию (`AuthGuard`). Для маршрутов с `:businessId` дополнительно
+работает `BusinessMemberGuard` (`@UseGuards(AuthGuard, BusinessMemberGuard)`): он проверяет UUID,
+ищет членство через `BusinessesRepository.findMembershipRole` и кладёт
+`{ businessId, userId, role }` в `request.tenantScope`. Чужой или некорректный `businessId`
+отвечает `404 BUSINESS_NOT_FOUND`, чтобы не раскрывать существование других тенантов. В
+контроллерах скоуп читается декоратором `@CurrentTenant()`.
+
+| Метод и путь | Успех | Доступ | Описание |
+| --- | --- | --- | --- |
+| `POST /api/businesses` | `201` | сессия | создать бизнес (`createBusinessSchema`) и членство `owner` в одной транзакции |
+| `GET /api/businesses/mine` | `200` | сессия | бизнесы пользователя с ролью (`MemberBusiness[]`, сортировка по названию) |
+| `GET /api/businesses/slug-available?slug=&excludeBusinessId=` | `200` | сессия | доступность slug (`slugAvailabilityQuerySchema` → `{ slug, available }`) |
+| `GET /api/businesses/:businessId` | `200` | участник | бизнес (`businessSchema`) |
+| `PATCH /api/businesses/:businessId` | `200` | **владелец** | название, slug, таймзона (`updateBusinessSchema`) |
+| `GET /api/businesses/:businessId/halls` | `200` | участник | залы бизнеса, включая неактивные (`Hall[]`) |
+| `POST /api/businesses/:businessId/halls` | `201` | участник | создать зал (`createHallSchema`) с дефолтным расписанием и базовым тарифом |
+| `GET /api/businesses/:businessId/halls/:hallId` | `200` | участник | зал (`hallSchema`) |
+| `PATCH /api/businesses/:businessId/halls/:hallId` | `200` | участник | изменить зал или активировать (`updateHallSchema`) |
+| `DELETE /api/businesses/:businessId/halls/:hallId` | `204` | участник | мягкое удаление — деактивация (`is_active = false`), идемпотентно |
+| `GET /api/businesses/:businessId/halls/:hallId/schedule` | `200` | участник | недельное расписание (`hallScheduleSchema`) |
+| `PUT /api/businesses/:businessId/halls/:hallId/schedule` | `200` | участник | заменить расписание (7 дней) |
+
+Маршруты `GET /mine` и `GET /slug-available` объявлены в контроллере раньше `GET /:businessId`,
+поэтому не перехватываются параметром. Полный перечень с примерами — в
+[справочнике API](/docs/api-reference#businesses). Swagger: `/api/docs`, OpenAPI: `/api/openapi.json`.
+
+## Бизнес и роли участников [#roles]
+
+- **Создание.** `POST /api/businesses` (`BusinessesService.createBusiness`) сначала проверяет slug
+  через `findBySlug`, затем `BusinessesRepository.createWithOwner` в одной транзакции вставляет
+  строку `businesses` (с `owner_user_id`) и строку `business_members` с ролью `owner`. Гонка двух
+  одновременных запросов защищена unique-индексом `businesses_slug_unique`: ошибка PostgreSQL
+  `23505` (в том числе обёрнутая Drizzle в `cause`) маппится через `isUniqueViolation` в
+  `409 BUSINESS_SLUG_TAKEN`.
+- **Несколько бизнесов.** Один пользователь может владеть несколькими бизнесами и быть
+  администратором в чужих: `/onboarding` доступен всегда, `/api/businesses/mine` возвращает
+  `MemberBusiness[]` (`businessSchema` + `role`), а `GET /api/auth/me` — плоский
+  `BusinessMembership[]` для шапки и guard'ов.
+- **Роли.** `owner` и `admin` в равной степени управляют залами и расписанием (создают,
+  редактируют, деактивируют, меняют расписание). **Настройки бизнеса** (`PATCH
+  /api/businesses/:businessId`: название, slug, таймзона) доступны только `owner`: после
+  `BusinessMemberGuard` выполняется `BusinessOwnerGuard`, который читает `request.tenantScope.role`
+  и для `admin` бросает `403 FORBIDDEN`.
+- **Зависимости модулей.** `AuthModule` помечен `@Global()` и экспортирует `AuthGuard`,
+  `BusinessMemberGuard` и `SessionService`, поэтому `BusinessesModule` и `HallsModule` используют
+  `@UseGuards(AuthGuard, BusinessMemberGuard)` без импорта `AuthModule` — иначе возник бы цикл
+  (`AuthModule` → `BusinessesModule` за `BusinessesRepository`).
+- **Мягкое удаление.** `DELETE .../halls/:hallId` не удаляет строку, а выставляет
+  `is_active = false`; история и связи с будущими бронями сохраняются. Список залов показывает
+  неактивные с бейджем «Неактивен», `PATCH { isActive: true }` возвращает зал в работу.
+
+## Slug и публичная ссылка [#slug]
+
+Slug — сегмент публичной ссылки `http://localhost:3001/book/<slug>` (сама публичная страница
+появляется в этапе 7, ссылка уже показывается в настройках и онбординге и копируется кнопкой).
+
+Правила (`businessSlugSchema` и чистые функции в `packages/contracts/src/slug.ts`):
+
+- строчные латинские буквы, цифры и одиночные дефисы, 3–40 символов;
+- схема `businessSlugSchema` обрезает пробелы и приводит к нижнему регистру, затем проверяет
+  формат и зарезервированные слова (`BUSINESS_SLUG_MIN_LENGTH`, `BUSINESS_SLUG_MAX_LENGTH`,
+  `isReservedBusinessSlug`);
+- **зарезервированные слова** (`RESERVED_BUSINESS_SLUGS`) — `account`, `admin`, `api`, `assets`,
+  `auth`, `book`, `businesses`, `docs`, `halls`, `health`, `login`, `logout`, `me`, `new`,
+  `onboarding`, `settings`, `static`, `ui-kit`: такой slug пересекается с маршрутами web или
+  префиксами API и отклоняется с `400 VALIDATION_FAILED` (сообщение `Slug is reserved`);
+- **нормализация и генерация:** `transliterateToLatin` переводит кириллицу в латиницу,
+  `normalizeBusinessSlug` — регистр, разделители и лишние дефисы (`«  Зал Победы!  »` →
+  `zal-pobedy`, обрезка до 40 символов без хвостового дефиса),
+  `generateBusinessSlugFromName` предлагает slug по названию бизнеса
+  (`«Студия „Ёжик и Щука“»` → `studiya-ezhik-i-shchuka`). В визарде slug подставляется из
+  названия, пока пользователь не отредактировал поле вручную;
+- **доступность:** `GET /api/businesses/slug-available?slug=…&excludeBusinessId=…` возвращает
+  `{ slug, available }`; `excludeBusinessId` нужен форме настроек, чтобы собственный текущий slug
+  считался свободным. Зарезервированный или невалидный slug отклоняется схемой запроса
+  (`400 VALIDATION_FAILED`);
+- **уникальность:** предпроверка `findBySlug` в сервисе плюс unique-индекс `businesses_slug_unique`
+  в БД; конфликт → `409 BUSINESS_SLUG_TAKEN`;
+- **смена slug:** разрешена только владельцу через `PATCH /api/businesses/:businessId`. Название
+  бизнеса и таймзона меняются без побочных эффектов, замена slug означает, что старая публичная
+  ссылка перестаёт работать — интерфейс настроек показывает предупреждение до сохранения.
+
+## Залы [#halls]
+
+- **Модель.** `halls`: `business_id`, `name`, `description` (nullable, ≤ 500), `capacity`
+  (nullable, 1–10 000, CHECK `halls_capacity_check`), `sort_order`, `is_active`. Новый зал получает
+  `sort_order = max + 1` в пределах бизнеса.
+- **Уникальность имени.** Имя уникально внутри бизнеса **без учёта регистра**: сервис проверяет
+  `findByName` (`lower(name) = lower($1)`), а миграция `0003_hall_name_ci_unique.sql` добавляет
+  функциональный unique-индекс `halls_business_lower_name_unique` на `(business_id, lower(name))`
+  (старый `halls_business_name_unique` сохранён). Конфликт → `409 HALL_NAME_TAKEN`. Одинаковое имя в
+  разных бизнесах допустимо.
+- **Создание с дефолтами.** `POST .../halls` (`HallsRepository.createWithDefaults`) в одной
+  транзакции создаёт:
+  1. зал;
+  2. 7 строк `hall_schedules` из `createDefaultHallSchedule()` — все дни рабочие, 10:00–22:00;
+  3. fallback-правило `pricing_rules`: `day_of_week = null`, `starts_at_minute = 0`,
+     `ends_at_minute = 1440`, `duration_from_minutes = 0`, `price_per_hour = baseHourlyRate` из
+     запроса или `DEFAULT_BASE_HOURLY_RATE` (1500 ₽ = `150000` копеек в час).
+  Особая тарифная сетка и CRUD правил появятся в этапе 5.
+- **Обновление.** `PATCH .../halls/:hallId` меняет `name`, `description`, `capacity`, `sortOrder`
+  или `isActive` (переименование в занятое имя, в том числе в другом регистре, → `HALL_NAME_TAKEN`;
+  переименование в собственное имя с другим регистром допустимо).
+- **Чужие идентификаторы.** `GET/PATCH/DELETE` и маршруты расписания ищут зал условием
+  `business_id = scope.businessId AND id = hallId`; некорректный UUID или зал другого бизнеса →
+  `404 HALL_NOT_FOUND`.
+
+## Настройки бизнеса [#settings]
+
+Страница `/admin/$businessId/settings` повторяет `PATCH /api/businesses/:businessId`:
+
+- поля «Название бизнеса», «Slug публичной ссылки» и «Таймзона бизнеса» (список российских
+  таймзон от `Europe/Kaliningrad` до `Asia/Kamchatka`, текущая таймзона добавляется, если её нет в
+  пресетах);
+- slug проверяется локально (`getSlugValidationMessage`), доступность — запросом
+  `GET /api/businesses/slug-available` с `excludeBusinessId`; статусы «Проверяем доступность…»,
+  «Slug свободен», «Этот slug уже занят — выберите другой»;
+- при изменении slug показывается предупреждение, что старая публичная ссылка перестанет работать;
+- карточка «Публичная ссылка» с текущим сохранённым URL и кнопкой «Скопировать» (`CopyButton`,
+  clipboard API с fallback, тост);
+- для роли `admin` поля заблокированы и показано пояснение, что менять настройки может только
+  владелец (`403 FORBIDDEN` на сервере);
+- в патч попадают только изменённые поля; пустой патч не отправляется.
+
+Смена таймзоны не пересчитывает минуты расписания — они остаются локальным временем в новой
+таймзоне (см. [Расписание](/docs/features/schedule#model)).
+
+## Ошибки [#errors]
+
+Формат ответа единый: `{ code, message, details?, requestId }`
+([справочник API](/docs/api-reference#errors)). `details` у `VALIDATION_FAILED` — массив
+`{ path, message }`.
+
+| Код | HTTP | Когда возникает |
+| --- | --- | --- |
+| `VALIDATION_FAILED` | 400 | тело или query не прошли Zod-схему (невалидный/зарезервированный slug, пустое имя, `capacity` вне диапазона, неизвестная таймзона) |
+| `UNAUTHORIZED` | 401 | нет или невалидна cookie-сессия |
+| `FORBIDDEN` | 403 | `admin` пытается выполнить `PATCH /api/businesses/:businessId` |
+| `BUSINESS_NOT_FOUND` | 404 | бизнес не существует, некорректный UUID или пользователь не участник |
+| `HALL_NOT_FOUND` | 404 | зал не найден в этом бизнесе или некорректный UUID |
+| `BUSINESS_SLUG_TAKEN` | 409 | slug уже занят другим бизнесом (предпроверка или unique-индекс) |
+| `HALL_NAME_TAKEN` | 409 | имя зала уже занято в этом бизнесе (без учёта регистра) |
+| `SCHEDULE_INVALID` | 422 | расписание не прошло доменную проверку `assertValidHallSchedule` (защита в сервисе после валидации схемы) |
+
+## Frontend [#frontend]
+
+Маршруты (`apps/web/src/routes`):
+
+| Маршрут | Назначение |
+| --- | --- |
+| `/admin` | список бизнесов пользователя (роль, «Открыть залы», «Настройки») и кнопка «Добавить бизнес» → `/onboarding` |
+| `/admin/$businessId` | layout бизнеса: `beforeLoad` проверяет членство в `authSession.memberships` (иначе `/admin`), шапка с названием, ролью, таймзоной и публичной ссылкой, навигация разделов |
+| `/admin/$businessId/` | редирект на `/admin/$businessId/halls` |
+| `/admin/$businessId/halls` | список залов, создание/редактирование в `HallFormDialog`, деактивация/активация, ссылки на расписание и «Тарифы» |
+| `/admin/$businessId/halls/$hallId/schedule` | редактор расписания зала (`ScheduleEditor`) |
+| `/admin/$businessId/halls/$hallId/pricing` | заглушка раздела тарифов (этап 5) |
+| `/admin/$businessId/calendar` | заглушка календаря (этап 6), сюда ведёт кнопка «Перейти в календарь» из онбординга |
+| `/admin/$businessId/settings` | настройки бизнеса (владелец — редактирование, администратор — просмотр) |
+
+Элементы и поведение:
+
+- **Переключатель бизнесов** (`BusinessSwitcher` в `features/businesses/business-switcher.tsx`):
+  `Select` на UI SDK в шапке админки, показывается только при двух и более членствах; при выборе
+  переходит на `/admin/$businessId/halls`. Текущий `businessId` извлекается из пути
+  (`extractBusinessIdFromPathname`).
+- **Навигация.** `ShellLayout` принимает `ReactNode[]` в `navItems`; ссылки — `ShellNavLink`
+  (создан через `createLink`, активный пункт получает `data-status="active"`), заглушки будущих
+  разделов — `ShellNavStub` с подсказкой этапа («Тарифы · этап 5», «Промокоды · этап 8»,
+  «Интеграции · этап 9»).
+- **Диалог зала** (`HallFormDialog`): `Dialog` UI SDK; поля «Название зала», «Описание»,
+  «Вместимость, чел.» и при создании «Базовый тариф, ₽/час» (по умолчанию 1500). Валидация локальная,
+  ошибка API показывается в диалоге через `getHallErrorMessage` (`HALL_NAME_TAKEN`, `HALL_NOT_FOUND`,
+  `SCHEDULE_INVALID`, `VALIDATION_FAILED`). В режиме редактирования тариф не меняется — это этап 5.
+- **Деньги.** API хранит копейки; ввод в рублях переводится `parseRublesToKopecks` (пробелы,
+  запятая или точка, до 2 знаков после запятой), вывод форматируется `formatKopecksAsRubles`
+  (`Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' })`), в поле ставки значение
+  подставляется `formatKopecksAsRublesInput`.
+- **TanStack Query.** Ключи: `['businesses']` — корень, `['businesses', 'mine']`,
+  `['businesses', 'detail', businessId]`, `['businesses', 'detail', businessId, 'halls']`,
+  `…, hallId`, `…, hallId, 'schedule'`, `['businesses', 'slug-availability', slug,
+  excludeBusinessId]`. Мутации `useCreateBusiness`/`useUpdateBusiness` инвалидируют
+  `['businesses']` и `['auth', 'session']` (чтобы членство и название сразу обновились в шапке и
+  guard'ах); `useCreateHall`/`useUpdateHall`/`useDeactivateHall` — префикс `hallsQueryKey(businessId)`;
+  `useSaveSchedule` кладёт сохранённое расписание в кэш через `setQueryData`. Ошибки мутаций
+  показываются по-русски (`getBusinessErrorMessage`, `getHallErrorMessage`) и дублируются тостами
+  при успехе.
+
+## Тесты
+
+| Файл | Что проверяет |
+| --- | --- |
+| `packages/contracts/src/contracts.spec.ts` | нормализация и генерация slug (кириллица, длина, дефисы), зарезервированные слова, `businessSlugSchema`, `createDefaultHallSchedule()` |
+| `apps/api/src/modules/businesses/guards/business-owner.guard.spec.ts` | владелец допускается, `admin` → `403 FORBIDDEN`, без tenant scope → `401 UNAUTHORIZED` |
+| `apps/api/src/modules/businesses/businesses.controller.spec.ts` | HTTP-поток (`@nestjs/testing` + supertest, in-memory репозиторий): создание бизнеса + членство `owner`, `409 BUSINESS_SLUG_TAKEN`, `400` на reserved/невалидный slug, `mine` с ролями, `slug-available` с `excludeBusinessId`, `404 BUSINESS_NOT_FOUND` для чужих и кривых id, `PATCH` владельцем и `403` для `admin` |
+| `apps/api/src/modules/halls/halls.controller.spec.ts` | список, создание с дефолтным расписанием и fallback-правилом (ставка по умолчанию и из запроса), `409 HALL_NAME_TAKEN` без учёта регистра, уникальность в другом бизнесе, `GET/PATCH/DELETE`, деактивация/активация, `404 HALL_NOT_FOUND` для чужих, `GET/PUT` расписания, `400` и `422 SCHEDULE_INVALID` |
+| `apps/api/src/common/database/postgres-error.spec.ts` | `isUniqueViolation` для ошибки, обёрнутой Drizzle в `cause`, и для других кодов |
+| `apps/api/src/modules/auth/guards/business-member.guard.spec.ts` | `tenantScope` с ролью `owner` и `admin`, `404 BUSINESS_NOT_FOUND` для не-участника |

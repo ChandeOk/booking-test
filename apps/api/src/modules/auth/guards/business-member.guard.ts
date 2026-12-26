@@ -7,10 +7,10 @@ import { BusinessesRepository } from '../../businesses/businesses.repository';
 /**
  * Tenant guard for routes with a `:businessId` path parameter.
  *
- * @remarks Must run after `AuthGuard` (use `@UseGuards(AuthGuard, BusinessMemberGuard)`). Checks membership
- * through `BusinessesRepository.isMember` and puts `{ businessId, userId }` into `request.tenantScope`.
- * A foreign or malformed business id is reported as `404 BUSINESS_NOT_FOUND`, so existence of other
- * tenants is not revealed. See {@link http://localhost:3002/docs/features/auth#guards | Auth guards} and
+ * @remarks Must run after `AuthGuard` (use `@UseGuards(AuthGuard, BusinessMemberGuard)`). Resolves the
+ * membership role through `BusinessesRepository.findMembershipRole` and puts `{ businessId, userId, role }`
+ * into `request.tenantScope`. A foreign or malformed business id is reported as `404 BUSINESS_NOT_FOUND`,
+ * so existence of other tenants is not revealed. See {@link http://localhost:3002/docs/features/auth#guards | Auth guards} and
  * {@link http://localhost:3002/docs/architecture/multi-tenancy#tenant-scope | Tenant scope}.
  */
 @Injectable()
@@ -38,12 +38,19 @@ export class BusinessMemberGuard implements CanActivate {
       throw new DomainError('BUSINESS_NOT_FOUND', 'Business not found');
     }
 
-    const isMember = await this.businessesRepository.isMember(parsedBusinessId.data, actor.userId);
-    if (!isMember) {
+    const membershipRole = await this.businessesRepository.findMembershipRole(
+      parsedBusinessId.data,
+      actor.userId,
+    );
+    if (membershipRole === undefined) {
       throw new DomainError('BUSINESS_NOT_FOUND', 'Business not found');
     }
 
-    request.tenantScope = { businessId: parsedBusinessId.data, userId: actor.userId };
+    request.tenantScope = {
+      businessId: parsedBusinessId.data,
+      userId: actor.userId,
+      role: membershipRole,
+    };
     return true;
   }
 }

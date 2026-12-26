@@ -181,3 +181,86 @@ repo-скоупинг (реальные guard'ы — в этапе 3); `z.object
 | `context.queryClient` в `beforeLoad` типизировался как `{}` | в файловом роутинге контекст роутера не попадает в типы маршрутов без `createRootRouteWithContext` | `__root.tsx` переведён на `createRootRouteWithContext<RouterContext>()`, добавлен `lib/router-context.ts`; `router.tsx` передаёт `context: { queryClient: appQueryClient } satisfies RouterContext` |
 | Тест ожидал длину dev-секрета 37, фактически 38             | ошибка в ожидании теста                                                                            | исправлено ожидание на 38                                                                                                                                                                           |
 | Опечатки в цитатах `DomainError` в `BusinessMemberGuard`    | ручной набор                                                                                       | исправлено, поймано `typecheck`                                                                                                                                                                     |
+
+### Этап 4 «Бизнес, залы, расписание и онбординг (3.1)» — завершён 26.12.2026
+
+Согласованные с пользователем решения (запись №10 в `REVS.md`):
+
+- в визарде `/onboarding` бизнес создаётся на шаге 1 (`POST /api/businesses` сразу после проверки
+  slug); зал с базовым тарифом и расписание сохраняются на финальном шаге;
+- настройки бизнеса (`PATCH /api/businesses/:businessId` — название, slug, таймзона) меняет только
+  `owner`; `admin` получает `403 FORBIDDEN`; залы и расписание доступны обоим участникам;
+- имя зала уникально внутри бизнеса без учёта регистра (`lower(name)` + функциональный
+  unique-индекс миграции `0003_hall_name_ci_unique.sql`);
+- пользователь может создавать несколько бизнесов; `/onboarding` доступен всегда, в админке есть
+  «Добавить бизнес» и переключатель бизнесов при более чем одном членстве.
+
+Что делегировано ИИ:
+
+- контракты: `packages/contracts/src/slug.ts` (`RESERVED_BUSINESS_SLUGS`, `isReservedBusinessSlug`,
+  `transliterateToLatin`, `normalizeBusinessSlug`, `generateBusinessSlugFromName`,
+  `businessSlugSchema` с проверкой reserved-слов), `memberBusinessSchema`/`myBusinessesResponseSchema`,
+  `slugAvailabilityQuerySchema`/`slugAvailabilityResponseSchema`, `createDefaultHallSchedule()`,
+  тесты контрактов (24);
+- API: миграция и схема `halls_business_lower_name_unique`, `isUniqueViolation`
+  (`common/database/postgres-error.ts`), `CurrentTenant()`, `TenantScope.role`,
+  `BusinessesRepository` (чтения, `findMembershipRole`, `listMemberBusinesses`, `createWithOwner` в
+  транзакции, `updateById`), `BusinessesService`, `BusinessesController`, `BusinessOwnerGuard`,
+  `HallsRepository` (`createWithDefaults` — зал + 7 дней расписания + fallback `pricing_rules`,
+  upsert расписания), `HallsService`, `HallsController`, доменные функции расписания
+  (`getScheduleValidationIssues`, `assertValidHallSchedule`, `getWorkingIntervalsForDate`,
+  `isIntervalWithinWorkingHours` на Luxon), `AuthModule` `@Global()`, `HallsModule` импортирует
+  `BusinessesModule`;
+- web: `features/businesses/*` (`api.ts` — query-ключи, `useMyBusinesses`, `useBusiness`,
+  `useSlugAvailability`, `useCreateBusiness`/`useUpdateBusiness` с синхронизацией членства в кэше
+  сессии; `business-error-messages.ts`, `business-switcher.tsx`, `copy-button.tsx`,
+  `public-url.ts`, `slug-validation-messages.ts`, `timezones.ts`), `features/halls/*`
+  (`queries.ts`, `hall-error-messages.ts`, `schedule-editor.tsx`, `schedule-time.ts`,
+  `hall-form-dialog.tsx`), `lib/money.ts`, `components/layouts/shell-nav.tsx` (`ShellNavLink` через
+  `createLink`, `ShellNavStub`), обновлённый `ShellLayout`,
+  маршруты `/onboarding` (визард из 5 шагов с прогрессом, дефолтами, проверкой slug, частичным
+  повтором), `/admin`, `/admin/$businessId` (layout с проверкой членства и шапкой бизнеса),
+  `/admin/$businessId/halls`, `/admin/$businessId/halls/$hallId/schedule`,
+  `/admin/$businessId/halls/$hallId/pricing` (заглушка), `/admin/$businessId/calendar`
+  (заглушка), `/admin/$businessId/settings`;
+- тесты: `schedule.spec.ts` (валидация, закрытый день, границы интервала, выход за интервал,
+  разные дни недели и таймзоны, перенос через полночь), `business-owner.guard.spec.ts`,
+  `businesses.controller.spec.ts`, `halls.controller.spec.ts`, `postgres-error.spec.ts`,
+  обновлён `business-member.guard.spec.ts` (роль в `tenantScope`), тесты slug в контрактах;
+  итого 103 API + 24 contracts + 3 mock;
+- документация: новые `features/onboarding`, наполненные `features/businesses-and-halls` (`#api`,
+  `#roles`, `#slug`, `#halls`, `#settings`, `#errors`, `#frontend`) и `features/schedule` (`#model`,
+  `#defaults`, `#validation`, `#algorithm`, `#api`, `#frontend`), обновления `api-reference`
+  (`#businesses`), `features/index`, `index`, `contributing`, `features/auth`, архитектурных
+  страниц и ADR-001, `AGENTS.md`, `ROADMAP.md`.
+
+Что проверялось:
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` — зелёные;
+- Docker Compose (`api`, `web`, `docs` пересобраны; API применил миграцию 0003 и запустился):
+  curl-сценарий владельца и администратора — создание бизнеса и `409 BUSINESS_SLUG_TAKEN`,
+  `400` на reserved slug, `slug-available` с `excludeBusinessId`, `PATCH` владельцем и `403` для
+  `admin`, `404 BUSINESS_NOT_FOUND` для чужого бизнеса, создание зала с дефолтным расписанием и
+  fallback-правилом (`150000` и `200000` копеек), `409 HALL_NAME_TAKEN` без учёта регистра,
+  `404 HALL_NOT_FOUND` для чужого зала, `GET/PUT` расписания (`400` и `200`), деактивация/активация
+  зала; SQL-проверка индекса `halls_business_lower_name_unique`, 7 строк расписания и правила
+  `pricing_rules` (`day_of_week = null`, `0–1440`, `duration_from_minutes = 0`);
+- headless Chrome по CDP: гость на `/onboarding` → `/login?redirect=%2Fonboarding`; вход новым
+  номером → визард (авто-slug `studiya-loft-409`, «Slug свободен», шаг зала, редактор расписания с
+  «Ко всем дням» и выходным днём, тариф 1500 ₽, «Бизнес готов к работе!» с публичной ссылкой) →
+  «Перейти в календарь» (заглушка `/admin/<id>/calendar`); список залов; редактор расписания
+  (сохранение и проверка после перезагрузки); диалог создания/редактирования зала, ошибка дубля
+  «большой зал», деактивация/активация; настройки (предупреждение при смене slug, сохранение новой
+  ссылки); создание второго бизнеса и переключение через `BusinessSwitcher`; вход администратором —
+  настройки заблокированы с пояснением, чужой бизнес уводит на `/admin`;
+- в собранной документации найдены все якоря `businesses-and-halls`, `schedule`, `onboarding`,
+  `api-reference#businesses`, `auth#guards`, `multi-tenancy#tenant-scope`.
+
+Проблемы, найденные и исправленные в ходе работы:
+
+| Проблема                                                                                                                                        | Причина                                                                                                                                                                          | Исправление                                                                                                                                                                  |
+| ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| API в Docker не стартовал: `Nest can't resolve dependencies of the BusinessMemberGuard (BusinessesRepository)` в `HallsModule`                  | guard экспортируется глобальным `AuthModule`, но его зависимость `BusinessesRepository` резолвится в контексте `HallsModule`, который не импортировал `BusinessesModule`         | `HallsModule` импортирует `BusinessesModule`; юнит-спеки этого не ловили, т. к. подменяли репозиторий напрямую                                                               |
+| После создания бизнеса в онбординге кнопка «Перейти в календарь» уводила на `/admin`                                                            | `ensureQueryData` в `beforeLoad` возвращает кэшированную сессию даже после `invalidateQueries` (`revalidateIfStale` по умолчанию выключен), а в кэше ещё не было нового членства | `useCreateBusiness`/`useUpdateBusiness` синхронизируют `['auth', 'session']` через `setQueryData` (`syncSessionMembershipWithBusiness`) и дополнительно инвалидируют запросы |
+| `biome check` падал на вложенных тернарниках в JSX статусов slug и подписи кнопки диалога, на `label` без нативного контрола в `ScheduleEditor` | запрет вложенных тернарников (`style/noNestedTernary`) и a11y-правило `noLabelWithoutControl` для обёрток над UI SDK `Input`                                                     | цепочки заменены на `if/else` и вычисляемые переменные; обёртки времени переведены на `span` + `aria-label` на `Input`                                                       |
+| `mapBusinessRow` не принимал `MemberBusinessRow`                                                                                                | требовался `BusinessRow` с `ownerUserId`                                                                                                                                         | параметр сужен до `Pick<BusinessRow, 'id' \| 'name' \| 'slug' \| 'timezone' \| 'createdAt' \| 'updatedAt'>`                                                                  |

@@ -1,0 +1,34 @@
+import { businessSlugSchema } from '@booking/contracts';
+
+/**
+ * Returns a Russian validation message for a raw slug input.
+ *
+ * @param rawSlug - Slug field value typed by the user.
+ * @returns Russian message explaining why the slug is invalid, or `null` when `businessSlugSchema` accepts it.
+ * @remarks Mirrors `businessSlugSchema` (length 3–40, latin lowercase/digits/hyphens, reserved words). See {@link http://localhost:3002/docs/features/businesses-and-halls#slug | Business slug}.
+ */
+export function getSlugValidationMessage(rawSlug: string): string | null {
+  if (rawSlug.trim() === '') {
+    return 'Укажите slug для публичной ссылки.';
+  }
+  const parsedSlug = businessSlugSchema.safeParse(rawSlug);
+  if (parsedSlug.success) {
+    return null;
+  }
+  const firstIssue = parsedSlug.error.issues[0];
+  if (firstIssue === undefined) {
+    return 'Проверьте slug.';
+  }
+  switch (firstIssue.code) {
+    case 'too_small':
+      return 'Slug должен содержать минимум 3 символа.';
+    case 'too_big':
+      return 'Slug должен быть не длиннее 40 символов.';
+    default: {
+      if (firstIssue.message.includes('reserved')) {
+        return 'Этот slug зарезервирован системой — выберите другой.';
+      }
+      return 'Используйте только латинские буквы, цифры и дефис (без пробелов и подчёркиваний).';
+    }
+  }
+}

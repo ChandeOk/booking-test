@@ -1,19 +1,133 @@
 ---
 title: Расписание залов
-description: Рабочие дни и время доступности зала в таймзоне бизнеса (этап 4)
+description: Рабочие дни и время доступности зала в таймзоне бизнеса, доменные функции и редактор (этап 4)
 ---
 
-Раздел будет наполнен в **этапе 4**. Контракт — `hallScheduleSchema` (`packages/contracts/src/hall.ts`),
-таблица — `hall_schedules`.
+Расписание задаёт, в какие дни и часы зал доступен для бронирования. Контракт —
+`hallScheduleSchema` (`packages/contracts/src/hall.ts`), таблица — `hall_schedules`, доменные
+функции — `apps/api/src/modules/halls/domain/schedule.ts`.
 
-Модель расписания:
+## Модель расписания [#model]
 
-- 7 дней недели (ISO: 1 = понедельник … 7 = воскресенье), по одному интервалу на день;
-- `isWorking` — рабочий ли; `opensAtMinute`, `closesAtMinute` — минуты от полуночи в таймзоне
-  бизнеса (`0..1440`); для рабочего дня `opens < closes`;
-- у нерабочего дня время игнорируется;
-- значения по умолчанию для нового зала: все дни рабочие, 10:00–22:00 (`DEFAULT_OPENING_MINUTE` = 600,
-  `DEFAULT_CLOSING_MINUTE` = 1320);
-- `GET/PUT /api/businesses/:businessId/halls/:hallId/schedule` — чтение и замена расписания.
+- 7 дней недели по ISO: `1` — понедельник … `7` — воскресенье (`dayOfWeek`).
+- **Один интервал на день:** `isWorking` (рабочий ли день), `opensAtMinute`, `closesAtMinute` —
+  минуты от полуночи (`0..1440`) в **таймзоне бизнеса** (`businesses.timezone`, по умолчанию
+  `Europe/Moscow`). Несколько интервалов или обеденный перерыв в прототипе не поддерживаются —
+  вынесены в backlog.
+- Для рабочего дня обязательно `opensAtMinute < closesAtMinute`; значение `1440` означает
+  `24:00`, то есть полночь следующего локального дня.
+- У нерабочего дня `opensAtMinute`/`closesAtMinute` игнорируются (в БД могут храниться любые
+  значения в пределах `0..1440`).
+- В БД модель закреплена ограничениями: unique `(hall_id, day_of_week)`
+  (`hall_schedules_hall_day_unique`), CHECK `day_of_week between 1 and 7` и CHECK
+  `hall_schedules_time_range_check` (`opens/closes in 0..1440 and (not is_working or opens < closes)`).
+- Смена таймзоны бизнеса **не пересчитывает** минуты расписания: они остаются локальным временем в
+  новой таймзоне. Праздники и исключения по датам — backlog.
 
-Правила интерпретации времени — [ADR-002](/docs/adr/002-time-handling).
+## Значения по умолчанию [#defaults]
+
+`createDefaultHallSchedule()` возвращает 7 дней `1..7`, все рабочие, `10:00–22:00`
+(`DEFAULT_OPENING_MINUTE = 600`, `DEFAULT_CLOSING_MINUTE = 1320`). Функция живёт в контрактах и
+используется:
+
+- `HallsRepository.createWithDefaults` — вставляет 7 строк расписания в транзакции создания зала;
+- `HallsService.getSchedule` (`mapScheduleRows`) — если в БД не хватает дней, недостающие
+  добираются дефолтом, ответ всегда содержит ровно 7 дней;
+- визардом онбординга и редактором расписания на фронтенде как стартовое значение.
+
+## Валидация [#validation]
+
+Два уровня проверки:
+
+1. **Схема запроса** — `hallScheduleSchema` (`PUT .../schedule`): массив `days` длиной ровно 7,
+   каждый `dayOfWeek` от `1` до `7` встречается ровно один раз, минуты в пределах `0..1440`, для
+   рабочего дня `opensAtMinute < closesAtMinute`. Ошибки ловит `StandardSchemaValidationPipe` →
+   `400 VALIDATION_FAILED` с `details: [{ path, message }]` (например
+   `days.0.closesAtMinute`).
+2. **Доменная проверка сервиса** — `assertValidHallSchedule(schedule)` (на базе
+   `getScheduleValidationIssues`): повторяет те же правила независимо от транспорта и бросает
+   `DomainError('SCHEDULE_INVALID')` → `422` с массивом `{ path, message }` в `details`. Это защита
+   на случай вызова сервиса не из HTTP-контроллера и регрессий схемы.
+
+## Алгоритм интерпретации времени [#algorithm]
+
+Все вычисления — через Luxon и помощники `apps/api/src/common/time/time.ts`
+([ADR-002](/docs/adr/002-time-handling)); в БД и API время хранится в UTC (ISO-8601 с `Z`/офсетом).
+
+- **`getWorkingIntervalsForDate(scheduleDays, localDate, businessTimeZone)`** — рабочие интервалы
+  на локальную дату `YYYY-MM-DD` в таймзоне бизнеса. День недели берётся по **локальной** дате
+  (`DateTime.fromISO(localDate, { zone }).weekday`), поэтому, например, понедельник 00:00–01:00 по
+  Москве (воскресенье по UTC) относится к расписанию понедельника. Для закрытого дня или
+  перевёрнутого интервала возвращается `[]`, для рабочего — один полуоткрытый интервал
+  `{ localDate, startsAt, endsAt }`, где границы получены через `businessTimeToUtc` (правильно
+  обрабатывает `24:00`). Некорректная дата/таймзона → `INVALID_TIME_RANGE`.
+- **`isIntervalWithinWorkingHours(scheduleDays, bookingStartsAt, bookingEndsAt, businessTimeZone)`**
+  — проверяет, что полуоткрытый интервал `[startsAt, endsAt)` целиком покрыт рабочими часами:
+  - `startsAt`, равный `opensAt`, и `endsAt`, равный `closesAt`, допустимы;
+  - начало раньше открытия или конец позже закрытия → `false`;
+  - закрытый день → `false`;
+  - пустой или перевёрнутый интервал (`endsAt <= startsAt`) → `false`;
+  - интервал, пересекающий полночь, допускается только если соседние локальные дни покрывают
+    границу подряд (например, день закрывается в `24:00`, а следующий открывается в `00:00`).
+  Проверка идёт по локальным датам от даты начала до даты `endsAt - 1 мс` (полуоткрытость), рабочие
+  интервалы «склеиваются» по непрерывному покрытию. На DST-переходах интервал строится по реальному
+  смещению таймзоны (как в Luxon); в `Europe/Moscow` перехода нет.
+
+Эти функции переиспользуются в этапе 6 для проверки броней (`BOOKING_OUTSIDE_WORKING_HOURS`) и
+доступности слотов.
+
+## API [#api]
+
+| Метод и путь | Успех | Доступ | Описание |
+| --- | --- | --- | --- |
+| `GET /api/businesses/:businessId/halls/:hallId/schedule` | `200` | участник бизнеса | `hallScheduleSchema` — `{ days }` из 7 дней, понедельник → воскресенье |
+| `PUT /api/businesses/:businessId/halls/:hallId/schedule` | `200` | участник бизнеса | заменить расписание целиком; тело — `hallScheduleSchema`, возвращается сохранённый `{ days }` |
+
+Поведение `PUT`: `HallsService.replaceSchedule` находит зал в пределах `tenantScope`
+(`404 HALL_NOT_FOUND` для чужого/некорректного id), вызывает `assertValidHallSchedule`, затем
+`HallsRepository.upsertScheduleDays` в транзакции делает upsert по `(hall_id, day_of_week)` для
+каждого из 7 дней (`ON CONFLICT DO UPDATE`, строки сохраняют свои id) и возвращает строки,
+отсортированные по дню недели. Оба участника — `owner` и `admin` — могут менять расписание;
+ошибки: `400 VALIDATION_FAILED`, `401 UNAUTHORIZED`, `404 BUSINESS_NOT_FOUND` / `HALL_NOT_FOUND`,
+`422 SCHEDULE_INVALID`.
+
+## Frontend [#frontend]
+
+- **`ScheduleEditor`** (`apps/web/src/features/halls/schedule-editor.tsx`) — переиспользуемый
+  редактор 7 дней: чекбокс «рабочий день», текстовые поля времени открытия и закрытия в формате
+  `ЧЧ:ММ` (допускается `24:00`), локальная подсветка ошибок и текст ошибки под днём, кнопка
+  «Ко всем дням» у каждого дня (копирует его `isWorking`/время на все 7 дней). Время нерабочего
+  дня заблокировано. Невалидный текст поля хранится в локальном черновике и через
+  `onDraftValidityChange(false)` блокирует сохранение, не попадая в состояние расписания.
+- **Помощники времени** (`features/halls/schedule-time.ts`): `WEEKDAY_NAMES`,
+  `formatMinuteOfDay` (`600` → `10:00`, `1440` → `24:00`), `parseTimeOfDay` (`10:00` → `600`,
+  некорректное значение → `null`).
+- **Страница расписания** (`/admin/$businessId/halls/$hallId/schedule`): показывает название зала
+  и таймзону бизнеса, загружает зал и расписание, кнопка «Сохранить расписание» активна только при
+  валидном расписании и валидном тексте полей; ошибки API — через `getHallErrorMessage`.
+- **TanStack Query:** ключ расписания `['businesses', 'detail', businessId, 'halls', hallId,
+  'schedule']`; `useHallSchedule` — чтение (`hallScheduleQueryOptions`), `useSaveSchedule` —
+  `PUT` с проверкой `hallScheduleSchema.parse`, после успеха сохранённое расписание кладётся в кэш
+  `setQueryData`. Инвалидация префикса `hallsQueryKey(businessId)` обновляет и список залов, и
+  расписание.
+- **Онбординг:** шаг «Рабочие дни и часы» использует тот же `ScheduleEditor` и стартовое
+  `createDefaultHallSchedule()`; выбранное расписание отправляется `PUT` на финальном шаге после
+  создания зала (см. [Онбординг](/docs/features/onboarding#steps)).
+
+## Тесты
+
+`apps/api/src/modules/halls/domain/schedule.spec.ts` (Vitest) покрывает:
+
+- валидацию: дефолтное расписание валидно, `closesAtMinute <= opensAtMinute` в рабочий день,
+  нулевая длина интервала, нерабочий день игнорирует время, дубли/нехватка дней, минуты вне
+  `0..1440`, согласованность `hallScheduleSchema`;
+- рабочие интервалы: рабочий день в UTC для `Europe/Moscow` (`10:00–22:00` → `07:00–19:00Z`),
+  закрытый день → `[]`, день недели по локальной дате (понедельник ночью по Москве — ещё воскресенье
+  по UTC), другая таймзона (`Asia/Yekaterinburg`, UTC+5), закрытие в `1440` как полночь следующего
+  дня, невалидная дата;
+- вхождение интервала: внутри дня, точные границы `opensAt`/`closesAt`, выход за интервал до
+  открытия и после закрытия, закрытый день, разные часы конкретного дня недели (суббота
+  `12:00–18:00`), пустой/перевёрнутый интервал, перенос через полночь при покрытии соседними днями.
+
+Дополнительно `hallScheduleSchema` проверяется в `packages/contracts/src/contracts.spec.ts`, а
+HTTP-путь `GET/PUT .../schedule` — в `apps/api/src/modules/halls/halls.controller.spec.ts`.

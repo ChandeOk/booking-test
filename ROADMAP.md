@@ -17,6 +17,7 @@
 - **Фронтенд:** SPA на Vite + React (latest) + TanStack Router + TanStack Query; документация — отдельное приложение Fumadocs на Next.js (`/docs`).
 - **UI:** стилизация — Tailwind CSS (дизайн-токены, утилитарные классы); интерактивные компоненты (диалоги, поповеры, меню, вкладки, тосты и т.п.) строятся на headless-поведениях UI SDK (`vercel-labs/ui`: `@ui-sdk/core` + `@ui-sdk/react`) и собираются в `apps/web/src/components/ui`. В работу агента добавляется скилл `ui-sdk`.
 - **Дизайн-система:** стиль, палитра, типографика, UX-правила и пре-деливери чек-листы подбираются со скиллом `ui-ux-pro-max` (UI UX Pro Max, https://www.uupm.cc/); итог сохраняется в `design-system/hall-booking/MASTER.md` и переносится в Tailwind `@theme`.
+- **Этап 4 (уточнено в сессии):** в визарде `/onboarding` бизнес создаётся на первом шаге (`POST /api/businesses` сразу после проверки slug), а зал с базовым тарифом и расписание — на финальном шаге; настройки бизнеса (название, slug, таймзона) меняет только `owner` (`admin` → `403 FORBIDDEN`), залы и расписание доступны обоим участникам; имя зала уникально внутри бизнеса без учёта регистра; пользователь может создавать несколько бизнесов.
 
 ---
 
@@ -285,36 +286,36 @@ flowchart LR
 **Зависит от:** этапа 3.
 **Результат этапа:** администратор проходит путь «вход → создание бизнеса → зал → расписание → базовый тариф → готово», управляет залами и расписанием; у бизнеса есть уникальный slug публичной ссылки.
 
-- [ ] **Этап 4 завершён**
+- [x] **Этап 4 завершён** (26.12.2026)
 
 ### Backend
 
-- [ ] Миграции: `businesses` (`name`, `slug` unique, `timezone` IANA, `owner_user_id`), `business_members` (`business_id`, `user_id`, `role`), `halls` (`business_id`, `name`, `description`, `capacity` nullable, `sort_order`, `is_active`), `hall_schedules` (`hall_id`, `day_of_week` 1–7, `is_working`, `opens_at_minute`, `closes_at_minute`).
-- [ ] `POST /api/businesses` (бизнес + membership `owner` в одной транзакции), `GET /api/businesses/mine`, `GET /api/businesses/:businessId`, `PATCH /api/businesses/:businessId` (название, таймзона, slug).
-- [ ] Slug: генерация/валидация (lowercase latin, цифры, дефис, 3–40 символов, reserved-слова, уникальность), проверка доступности, публичный URL `http://localhost:3001/book/<slug>`, предупреждение при смене slug.
-- [ ] Halls CRUD: `GET/POST /api/businesses/:businessId/halls`, `GET/PATCH/DELETE /api/businesses/:businessId/halls/:hallId` (удаление = деактивация `is_active`); при создании зала создаются расписание по умолчанию и базовое тарифное правило (ставка из запроса или значение по умолчанию).
-- [ ] Расписание: `GET/PUT /api/businesses/:businessId/halls/:hallId/schedule` — 7 дней (`is_working`, `opensAt`, `closesAt` в таймзоне бизнеса); валидация `opensAt < closesAt` для рабочих дней.
-- [ ] Доменные pure-функции расписания: рабочие интервалы на дату в таймзоне бизнеса, проверка вхождения интервала в рабочее время.
-- [ ] Tenant isolation: бизнес, залы и расписания доступны только участникам бизнеса; чужие идентификаторы → 404/403.
+- [x] Миграции: `businesses` (`name`, `slug` unique, `timezone` IANA, `owner_user_id`), `business_members` (`business_id`, `user_id`, `role`), `halls` (`business_id`, `name`, `description`, `capacity` nullable, `sort_order`, `is_active`), `hall_schedules` (`hall_id`, `day_of_week` 1–7, `is_working`, `opens_at_minute`, `closes_at_minute`).
+- [x] `POST /api/businesses` (бизнес + membership `owner` в одной транзакции), `GET /api/businesses/mine`, `GET /api/businesses/:businessId`, `PATCH /api/businesses/:businessId` (название, таймзона, slug).
+- [x] Slug: генерация/валидация (lowercase latin, цифры, дефис, 3–40 символов, reserved-слова, уникальность), проверка доступности, публичный URL `http://localhost:3001/book/<slug>`, предупреждение при смене slug.
+- [x] Halls CRUD: `GET/POST /api/businesses/:businessId/halls`, `GET/PATCH/DELETE /api/businesses/:businessId/halls/:hallId` (удаление = деактивация `is_active`); при создании зала создаются расписание по умолчанию и базовое тарифное правило (ставка из запроса или значение по умолчанию).
+- [x] Расписание: `GET/PUT /api/businesses/:businessId/halls/:hallId/schedule` — 7 дней (`is_working`, `opensAt`, `closesAt` в таймзоне бизнеса); валидация `opensAt < closesAt` для рабочих дней.
+- [x] Доменные pure-функции расписания: рабочие интервалы на дату в таймзоне бизнеса, проверка вхождения интервала в рабочее время.
+- [x] Tenant isolation: бизнес, залы и расписания доступны только участникам бизнеса; чужие идентификаторы → 404/403.
 
 ### Frontend
 
-- [ ] `/onboarding`: визард «Название и slug → первый зал → рабочие дни и часы → базовый тариф → готово» с индикатором прогресса, дефолтами (10:00–22:00, разумные дни/ставка), кнопками «Назад/Далее», проверкой slug и переходом в календарь.
-- [ ] `/admin/$businessId/halls`: список залов, создание/редактирование в диалоге, деактивация/активация, переходы к расписанию и тарифам.
-- [ ] Редактор расписания зала: 7 дней, переключатель рабочего дня, время открытия/закрытия, копирование на все дни, валидация.
-- [ ] `/admin/$businessId/settings`: название, таймзона, slug, публичная ссылка с кнопкой «Скопировать».
-- [ ] Переключатель бизнесов в шапке (если у пользователя несколько членств) и заглушки будущих разделов админки.
-- [ ] TanStack Query: query-ключи, мутации и инвалидации для business/halls/schedule, единая обработка ошибок.
+- [x] `/onboarding`: визард «Название и slug → первый зал → рабочие дни и часы → базовый тариф → готово» с индикатором прогресса, дефолтами (10:00–22:00, разумные дни/ставка), кнопками «Назад/Далее», проверкой slug и переходом в календарь.
+- [x] `/admin/$businessId/halls`: список залов, создание/редактирование в диалоге, деактивация/активация, переходы к расписанию и тарифам.
+- [x] Редактор расписания зала: 7 дней, переключатель рабочего дня, время открытия/закрытия, копирование на все дни, валидация.
+- [x] `/admin/$businessId/settings`: название, таймзона, slug, публичная ссылка с кнопкой «Скопировать».
+- [x] Переключатель бизнесов в шапке (если у пользователя несколько членств) и заглушки будущих разделов админки.
+- [x] TanStack Query: query-ключи, мутации и инвалидации для business/halls/schedule, единая обработка ошибок.
 
 ### Тесты
 
-- [ ] Unit-тесты расписания (Vitest): закрытый день, границы рабочего интервала, выход за интервал, разные дни недели, невалидный интервал.
-- [ ] Unit-тесты slug (валидация, нормализация, reserved-слова).
+- [x] Unit-тесты расписания (Vitest): закрытый день, границы рабочего интервала, выход за интервал, разные дни недели, невалидный интервал.
+- [x] Unit-тесты slug (валидация, нормализация, reserved-слова).
 
 ### Документация и TSDoc
 
-- [ ] Fumadocs `features/onboarding`, `features/businesses-and-halls`, `features/schedule` (модель расписания, ограничение «один интервал на день», таймзона).
-- [ ] TSDoc с `{@link http://localhost:3002/docs/features/...}` у функций расписания/slug, сервисов и хуков этапа.
+- [x] Fumadocs `features/onboarding`, `features/businesses-and-halls`, `features/schedule` (модель расписания, ограничение «один интервал на день», таймзона).
+- [x] TSDoc с `{@link http://localhost:3002/docs/features/...}` у функций расписания/slug, сервисов и хуков этапа.
 
 ---
 

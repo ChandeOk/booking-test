@@ -4,7 +4,7 @@ description: Базовый URL, формат ошибок и валидации
 ---
 
 Справочник обновляется по мере реализации этапов. Единые соглашения (ошибки, валидация, request id, OpenAPI)
-работают для всех маршрутов; из эндпоинтов реализованы системные и авторизация (этап 3), остальные — план этапов 4–9. Актуальная схема запросов и
+работают для всех маршрутов; из эндпоинтов реализованы системные, авторизация (этап 3) и бизнес/залы/расписание (этап 4), остальные — план этапов 5–9. Актуальная схема запросов и
 ответов доступна в OpenAPI (см. ниже), а типы — в `packages/contracts`.
 
 - **Базовый URL:** `http://localhost:3000/api` (в production — same-origin `/api` через nginx).
@@ -140,7 +140,7 @@ findBooking(
 | `GET /health` | 1 | `200 { status: "ok", database: "up", timestamp }` или `503` при недоступной БД |
 | `GET /docs`, `GET /openapi.json`, `GET /openapi.yaml` | 2 | Swagger UI и документ OpenAPI (вне production) |
 
-### Авторизация (этап 3 — реализовано)
+### Авторизация (этап 3 — реализовано) [#auth]
 
 | Метод и путь | Успех | Доступ | Описание |
 | --- | --- | --- | --- |
@@ -151,21 +151,25 @@ findBooking(
 
 Поток, лимиты и guard'ы описаны на странице [Авторизация по телефону](/docs/features/auth).
 
-### Бизнес, залы, расписание (этап 4)
+### Бизнес, залы, расписание (этап 4 — реализовано) [#businesses]
 
-| Метод и путь | Описание |
-| --- | --- |
-| `POST /businesses` | создать бизнес (`createBusinessSchema`) вместе с членством `owner` |
-| `GET /businesses/mine` | бизнесы текущего пользователя (`BusinessMembership[]`) |
-| `GET /businesses/:businessId` | бизнес (только для участника) |
-| `PATCH /businesses/:businessId` | изменить название, slug, таймзону (`updateBusinessSchema`) |
-| `GET /businesses/:businessId/halls` | залы бизнеса |
-| `POST /businesses/:businessId/halls` | создать зал (`createHallSchema`), расписание по умолчанию и базовое тарифное правило |
-| `GET /businesses/:businessId/halls/:hallId` | зал |
-| `PATCH /businesses/:businessId/halls/:hallId` | изменить зал / деактивировать (`updateHallSchema`) |
-| `DELETE /businesses/:businessId/halls/:hallId` | мягкое удаление (деактивация) |
-| `GET /businesses/:businessId/halls/:hallId/schedule` | недельное расписание (`hallScheduleSchema`) |
-| `PUT /businesses/:businessId/halls/:hallId/schedule` | заменить расписание (7 дней) |
+| Метод и путь | Успех | Доступ | Описание |
+| --- | --- | --- | --- |
+| `POST /businesses` | `201` | сессия | создать бизнес (`createBusinessSchema`) и членство `owner` в одной транзакции; `409 BUSINESS_SLUG_TAKEN` |
+| `GET /businesses/mine` | `200` | сессия | бизнесы текущего пользователя с ролью (`MemberBusiness[]`) |
+| `GET /businesses/slug-available?slug=&excludeBusinessId=` | `200` | сессия | доступность slug (`slugAvailabilityQuerySchema` → `{ slug, available }`) |
+| `GET /businesses/:businessId` | `200` | участник | бизнес (`businessSchema`); чужой → `404 BUSINESS_NOT_FOUND` |
+| `PATCH /businesses/:businessId` | `200` | владелец | название, slug, таймзона (`updateBusinessSchema`); `admin` → `403 FORBIDDEN` |
+| `GET /businesses/:businessId/halls` | `200` | участник | залы бизнеса, включая неактивные (`Hall[]`) |
+| `POST /businesses/:businessId/halls` | `201` | участник | создать зал (`createHallSchema`), расписание по умолчанию 10:00–22:00 и базовое тарифное правило; `409 HALL_NAME_TAKEN` (имя без учёта регистра) |
+| `GET /businesses/:businessId/halls/:hallId` | `200` | участник | зал; чужой → `404 HALL_NOT_FOUND` |
+| `PATCH /businesses/:businessId/halls/:hallId` | `200` | участник | изменить зал / деактивировать или активировать (`updateHallSchema`) |
+| `DELETE /businesses/:businessId/halls/:hallId` | `204` | участник | мягкое удаление (деактивация `is_active = false`), идемпотентно |
+| `GET /businesses/:businessId/halls/:hallId/schedule` | `200` | участник | недельное расписание (`hallScheduleSchema`, 7 дней) |
+| `PUT /businesses/:businessId/halls/:hallId/schedule` | `200` | участник | заменить расписание целиком (7 дней); `422 SCHEDULE_INVALID` |
+
+Подробности — [Бизнес, залы и публичная ссылка](/docs/features/businesses-and-halls),
+[Расписание залов](/docs/features/schedule), [Онбординг](/docs/features/onboarding).
 
 ### Тарифы и расчёт стоимости (этап 5)
 

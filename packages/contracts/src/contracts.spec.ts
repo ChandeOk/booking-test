@@ -3,15 +3,21 @@ import {
   apiErrorSchema,
   bookingSchema,
   bookingStatusSchema,
+  businessSlugSchema,
   createAdminBookingSchema,
+  createDefaultHallSchedule,
   createPricingRuleSchema,
   createPromoCodeSchema,
   ERROR_CODES,
+  generateBusinessSlugFromName,
   hallScheduleSchema,
+  isReservedBusinessSlug,
+  normalizeBusinessSlug,
   normalizePhoneInput,
   phoneSchema,
   promoCodeValueSchema,
   quoteRequestSchema,
+  RESERVED_BUSINESS_SLUGS,
   requestOtpSchema,
   verifyOtpSchema,
 } from './index.js';
@@ -231,5 +237,62 @@ describe('promo code contract', () => {
     if (result.success) {
       expect(result.data.code).toBe('MINUS500');
     }
+  });
+});
+
+describe('business slug contract', () => {
+  it('normalizes raw slug input to lowercase latin with single hyphens', () => {
+    expect(normalizeBusinessSlug('  Зал Победы!  ')).toBe('zal-pobedy');
+    expect(normalizeBusinessSlug('Loft__Hall 2026')).toBe('loft-hall-2026');
+    expect(normalizeBusinessSlug('---demo---studio---')).toBe('demo-studio');
+    expect(normalizeBusinessSlug('!!!')).toBe('');
+  });
+
+  it('cuts a too long slug to 40 characters without a trailing hyphen', () => {
+    const longSlug = normalizeBusinessSlug(`${'a'.repeat(39)} bbb`);
+    expect(longSlug).toHaveLength(39);
+    expect(longSlug.endsWith('-')).toBe(false);
+  });
+
+  it('generates a readable slug from a Russian business name', () => {
+    expect(generateBusinessSlugFromName('Студия «Ёжик и Щука»')).toBe('studiya-ezhik-i-shchuka');
+    expect(generateBusinessSlugFromName('Demo Studio')).toBe('demo-studio');
+    expect(generateBusinessSlugFromName('??')).toBe('');
+  });
+
+  it('treats reserved route words as reserved slugs', () => {
+    expect(isReservedBusinessSlug(' Admin ')).toBe(true);
+    expect(isReservedBusinessSlug('book')).toBe(true);
+    expect(isReservedBusinessSlug('demo-studio')).toBe(false);
+    expect(RESERVED_BUSINESS_SLUGS).toContain('onboarding');
+  });
+
+  it('validates slugs: length, alphabet, hyphen placement and reserved words', () => {
+    expect(businessSlugSchema.parse('  Demo-Studio ')).toBe('demo-studio');
+    expect(businessSlugSchema.safeParse('ab').success).toBe(false);
+    expect(businessSlugSchema.safeParse('a'.repeat(41)).success).toBe(false);
+    expect(businessSlugSchema.safeParse('demo--studio').success).toBe(false);
+    expect(businessSlugSchema.safeParse('-demo').success).toBe(false);
+    expect(businessSlugSchema.safeParse('demo_studio').success).toBe(false);
+    expect(businessSlugSchema.safeParse('зал-победы').success).toBe(false);
+    expect(businessSlugSchema.safeParse('admin').success).toBe(false);
+  });
+});
+
+describe('default hall schedule', () => {
+  it('marks all 7 weekdays as working from 10:00 to 22:00', () => {
+    const defaultSchedule = createDefaultHallSchedule();
+    expect(defaultSchedule.days.map((scheduleDay) => scheduleDay.dayOfWeek)).toEqual([
+      1, 2, 3, 4, 5, 6, 7,
+    ]);
+    expect(
+      defaultSchedule.days.every(
+        (scheduleDay) =>
+          scheduleDay.isWorking &&
+          scheduleDay.opensAtMinute === 600 &&
+          scheduleDay.closesAtMinute === 1320,
+      ),
+    ).toBe(true);
+    expect(hallScheduleSchema.safeParse(defaultSchedule).success).toBe(true);
   });
 });

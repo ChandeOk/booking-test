@@ -168,3 +168,19 @@ export const hallScheduleSchema = z
  * @remarks See {@link http://localhost:3002/docs/features/schedule | Schedule}.
  */
 export type HallSchedule = z.infer<typeof hallScheduleSchema>;
+
+/**
+ * Creates the default schedule of a new hall: all 7 weekdays are working, 10:00–22:00.
+ *
+ * @returns Complete weekly schedule `{ days }` with days 1–7 in ISO order.
+ * @remarks Shared by the API (rows inserted on hall creation) and the web wizard / schedule editor. See {@link http://localhost:3002/docs/features/schedule#defaults | Default schedule}.
+ */
+export function createDefaultHallSchedule(): HallSchedule {
+  const days: HallScheduleDay[] = [1, 2, 3, 4, 5, 6, 7].map((dayOfWeek) => ({
+    dayOfWeek,
+    isWorking: true,
+    opensAtMinute: DEFAULT_OPENING_MINUTE,
+    closesAtMinute: DEFAULT_CLOSING_MINUTE,
+  }));
+  return { days };
+}

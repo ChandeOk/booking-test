@@ -1,11 +1,7 @@
 import { createFileRoute, Outlet, redirect } from '@tanstack/react-router';
-import { ShellLayout, type ShellNavItem } from '../components/layouts/shell-layout';
+import { ShellLayout } from '../components/layouts/shell-layout';
+import { ShellNavStub } from '../components/layouts/shell-nav';
 import { sessionQueryOptions } from '../features/auth/session';
-
-const accountNavItems: readonly ShellNavItem[] = [
-  { label: 'Мои брони', isCurrent: true },
-  { label: 'Каталог залов', hint: 'этап 7' },
-];
 
 function AccountLayout() {
   const { authSession } = Route.useRouteContext();
@@ -15,7 +11,10 @@ function AccountLayout() {
       title="Личный кабинет"
       subtitle="Клиент"
       phone={authSession.user.phone}
-      navItems={accountNavItems}
+      navItems={[
+        <ShellNavStub key="bookings" label="Мои брони" isCurrent />,
+        <ShellNavStub key="catalog" label="Каталог залов" hint="этап 7" />,
+      ]}
     >
       <Outlet />
     </ShellLayout>

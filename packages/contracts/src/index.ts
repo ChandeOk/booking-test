@@ -9,3 +9,4 @@ export * from './health.js';
 export * from './integration.js';
 export * from './pricing.js';
 export * from './promo.js';
+export * from './slug.js';

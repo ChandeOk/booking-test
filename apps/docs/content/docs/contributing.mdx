@@ -150,7 +150,11 @@ TSDoc в том же коммите.
   только для логов, в ответ клиенту его добавляет фильтр.
 - **Доступ** — глобальный `AuthGuard` (`APP_GUARD`) защищает все маршруты; публичные помечаются
   `@Public()`; актор доступен через `@CurrentUser()` (`request.actor`); для маршрутов с `:businessId`
-  используйте `@UseGuards(AuthGuard, BusinessMemberGuard)` — см. [Авторизация](/docs/features/auth#guards).
+  используйте `@UseGuards(AuthGuard, BusinessMemberGuard)` и декоратор `@CurrentTenant()` (`request.tenantScope`
+  содержит `{ businessId, userId, role }`); операции только для владельца бизнеса дополнительно
+  закрывайте `BusinessOwnerGuard` (`@UseGuards(AuthGuard, BusinessMemberGuard, BusinessOwnerGuard)`).
+  `AuthModule` помечен `@Global()` и экспортирует guards, поэтому тенантные модули используют их без
+  циклического импорта — см. [Авторизация](/docs/features/auth#guards) и [Роли](/docs/features/businesses-and-halls#roles).
 - **Тенантность** — `businessId` берётся только из `request.tenantScope` (заполняет guard) или из
   API-ключа; репозитории фильтруют по `business_id`, чужой ресурс — `NOT_FOUND`.
 - **Время** — только через `apps/api/src/common/time/time.ts` (Luxon): хранение UTC, расписания и

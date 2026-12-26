@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "halls_business_lower_name_unique" ON "halls" USING btree ("business_id",lower("name"));

@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from '@tanstack/react-router';
-import { Building2 } from 'lucide-react';
+import { Building2, Plus, Settings } from 'lucide-react';
 import { buttonClassName } from '../../components/ui';
 
 function AdminOverviewPage() {
@@ -8,47 +8,74 @@ function AdminOverviewPage() {
 
   return (
     <section className="rounded-card border border-border bg-card p-lg shadow-sm">
-      <h2 className="text-lg font-semibold text-foreground">Ваши бизнесы</h2>
+      <div className="flex flex-wrap items-center justify-between gap-md">
+        <div>
+          <h2 className="text-lg font-semibold text-foreground">Ваши бизнесы</h2>
+          <p className="mt-xs text-sm text-muted-foreground">
+            Выберите бизнес, чтобы управлять залами, расписанием и настройками.
+          </p>
+        </div>
+        <Link to="/onboarding" className={buttonClassName()}>
+          <Plus aria-hidden="true" className="size-4" />
+          Добавить бизнес
+        </Link>
+      </div>
+
       {memberships.length === 0 ? (
         <div className="mt-md flex flex-col items-start gap-md">
           <p className="text-sm text-muted-foreground">
-            У вас пока нет бизнеса. Создайте его в онбординге — форма появится в этапе 4.
+            У вас пока нет бизнеса. Создайте его в онбординге: название и slug, первый зал,
+            расписание и базовый тариф.
           </p>
           <Link to="/onboarding" className={buttonClassName()}>
             Перейти в онбординг
           </Link>
         </div>
       ) : (
-        <>
-          <ul className="mt-md flex flex-col gap-sm">
-            {memberships.map((membership) => (
-              <li
-                key={membership.businessId}
-                className="flex items-center justify-between gap-md rounded-control border border-border bg-background px-md py-2.5"
-              >
-                <span className="flex items-center gap-sm text-sm font-medium text-foreground">
-                  <Building2 aria-hidden="true" className="size-4 text-primary" />
-                  {membership.businessName}
-                </span>
-                <span className="rounded-full bg-muted px-sm py-0.5 text-xs font-medium text-muted-foreground">
-                  {membership.role === 'owner' ? 'Владелец' : 'Администратор'}
-                </span>
-              </li>
-            ))}
-          </ul>
-          <p className="mt-md text-sm text-muted-foreground">
-            Выбор бизнеса, залы и календарь появятся в этапах 4–6.
-          </p>
-        </>
+        <ul className="mt-md flex flex-col gap-sm">
+          {memberships.map((membership) => (
+            <li
+              key={membership.businessId}
+              className="flex flex-wrap items-center justify-between gap-md rounded-control border border-border bg-background px-md py-3"
+            >
+              <div className="flex items-center gap-sm">
+                <Building2 aria-hidden="true" className="size-4 text-primary" />
+                <div>
+                  <p className="text-sm font-medium text-foreground">{membership.businessName}</p>
+                  <span className="text-xs text-muted-foreground">
+                    {membership.role === 'owner' ? 'Владелец' : 'Администратор'}
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-sm">
+                <Link
+                  to="/admin/$businessId/settings"
+                  params={{ businessId: membership.businessId }}
+                  className={buttonClassName({ variant: 'ghost', size: 'sm' })}
+                >
+                  <Settings aria-hidden="true" className="size-4" />
+                  Настройки
+                </Link>
+                <Link
+                  to="/admin/$businessId/halls"
+                  params={{ businessId: membership.businessId }}
+                  className={buttonClassName({ size: 'sm' })}
+                >
+                  Открыть залы
+                </Link>
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
     </section>
   );
 }
 
 /**
- * `/admin` index route: greeting for the signed-in administrator and the list of their businesses.
+ * `/admin` index route: list of businesses available to the signed-in administrator with quick links.
  *
- * @remarks See {@link http://localhost:3002/docs/features/auth#frontend | Auth frontend}.
+ * @remarks See {@link http://localhost:3002/docs/features/businesses-and-halls#frontend | Businesses and halls frontend}.
  */
 export const Route = createFileRoute('/admin/')({
   component: AdminOverviewPage,
