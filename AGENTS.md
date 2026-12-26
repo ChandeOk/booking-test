@@ -6,19 +6,20 @@
 
 ## Карта репозитория
 
-| Путь                                   | Что это                                                                                  |
-| -------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `ROADMAP.md`                           | план из 11 этапов; чекбоксы этапов и шагов — единственный трекер прогресса               |
-| `DESC.md`                              | исходное описание требований заказчика                                                   |
-| `AGENTS.md`                            | этот файл: обязательные правила                                                          |
-| `apps/api`                             | NestJS 12 (Express), Drizzle ORM, PostgreSQL, Zod, Vitest; префикс `/api`                |
-| `apps/web`                             | Vite SPA: React 19, TanStack Router (file-based), TanStack Query, Tailwind CSS 4, UI SDK |
-| `apps/docs`                            | Fumadocs 17 на Next.js 16, контент — `apps/docs/content/docs`                            |
-| `apps/mock-external`                   | NestJS-имитация внешней системы (интеграции этапа 9)                                     |
-| `packages/contracts`                   | общие Zod-схемы и типы (`@booking/contracts`)                                            |
-| `design-system/hall-booking/MASTER.md` | дизайн-система от `ui-ux-pro-max`: токены, палитра, типографика, UX-чек-лист             |
-| `.agents/skills`, `.opencode/skills`   | проектные скиллы агента (см. ниже)                                                       |
-| `skills-lock.json`                     | зафиксированные источники скиллов, установленных через `skills` CLI                      |
+| Путь                                   | Что это                                                                                                 |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `ROADMAP.md`                           | план из 11 этапов; чекбоксы этапов и шагов — единственный трекер прогресса                              |
+| `REVS.md`                              | мини-чейнджлог правок, которые пользователь озвучил в рамках текущей сессии; пополняется по ходу работы |
+| `DESC.md`                              | исходное описание требований заказчика                                                                  |
+| `AGENTS.md`                            | этот файл: обязательные правила                                                                         |
+| `apps/api`                             | NestJS 12 (Express), Drizzle ORM, PostgreSQL, Zod, Vitest; префикс `/api`                               |
+| `apps/web`                             | Vite SPA: React 19, TanStack Router (file-based), TanStack Query, Tailwind CSS 4, UI SDK                |
+| `apps/docs`                            | Fumadocs 17 на Next.js 16, контент — `apps/docs/content/docs`                                           |
+| `apps/mock-external`                   | NestJS-имитация внешней системы (интеграции этапа 9)                                                    |
+| `packages/contracts`                   | общие Zod-схемы и типы (`@booking/contracts`)                                                           |
+| `design-system/hall-booking/MASTER.md` | дизайн-система от `ui-ux-pro-max`: токены, палитра, типографика, UX-чек-лист                            |
+| `.agents/skills`, `.opencode/skills`   | проектные скиллы агента (см. ниже)                                                                      |
+| `skills-lock.json`                     | зафиксированные источники скиллов, установленных через `skills` CLI                                     |
 
 Порты локально: web — 3001, api — 3000, docs — 3002, mock-external — 3003, postgres — 5432.
 
@@ -80,6 +81,10 @@
 - `style/useImportType` в Biome отключён: классы, которые NestJS подставляет через DI, должны
   импортироваться как значения (`import { DatabaseService } from ...`), иначе `design:paramtypes`
   получает `Function`;
+- опирайтесь на актуальную документацию, а не на память: перед выбором API сверяйтесь с официальными
+  доками и установленными пакетами (`node_modules/**/docs`, `.d.ts`) — NestJS (включая
+  StandardSchemaValidationPipe и Swagger 12), TanStack Router/Query, UI SDK (`docs/llms.txt`
+  пакета), Fumadocs, Drizzle, Zod; при расхождении памяти и документации верна документация;
 - коммиты — Conventional Commits, один коммит на завершённый этап.
 
 ### Глоссарий
@@ -145,6 +150,8 @@ http://localhost:3002/docs/contributing (исходник — `apps/docs/content
    `docker compose up -d --build` и ручной сценарий этапа.
 6. Отметить шаги и «Этап N завершён» в `ROADMAP.md`, обновить `TIME_LOG.md` / `AI_USAGE.md`,
    сделать коммит этапа (`feat(stage-N): …`).
+7. Если пользователь вносил правки или уточнения в рамках сессии — каждая зафиксирована
+   отдельной записью в `REVS.md` (мини-чейнджлог, только текущая сессия; формат — в самом файле).
 
 ## Команды
 
