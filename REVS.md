@@ -588,4 +588,4 @@
     TSDoc-ссылок (битых нет), страницы ADR в собранном docs-контейнере.
 - **Где отражено:** `apps/docs/content/docs/adr/{tech-decisions,bukza-migration,commercial-estimate}.mdx`,
   `apps/docs/content/docs/adr/meta.json`, `apps/docs/content/docs/index.mdx`, `ROADMAP.md`,
-  `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-11): documentation, rationale and delivery`.
+  `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-11): documentation, rationale and delivery` (`b031320`).
