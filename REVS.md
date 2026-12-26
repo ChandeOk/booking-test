@@ -436,4 +436,4 @@
 - **Где отражено:** `ROADMAP.md` (этап 8 отмечен завершённым, добавлено уточнение этапа 8 в
   «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
   `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-8): promo codes and discounts`
-  (`<stage-8-commit>`).
+  (`c4f41ce`).
