@@ -1,24 +1,262 @@
 ---
 title: Исходящие webhooks
-description: События booking.created, booking.updated, booking.cancelled, подпись HMAC-SHA256, ретраи и журнал доставок (этап 9)
+description: События booking.created, booking.updated, booking.cancelled, транзакционный outbox, подпись HMAC-SHA256, ретраи, dead letter и журнал доставок (этап 9)
 ---
 
-Раздел будет наполнен в **этапе 9**. Контракт конверта — `bookingWebhookEventSchema`,
-типы — `webhookEventTypeSchema`, `webhookDeliveryStatusSchema` (`packages/contracts/src/integration.ts`),
-таблицы — `webhook_endpoints`, `webhook_deliveries`.
+Платформа отправляет бизнесу подписанные webhooks при каждом изменении брони: создании, переносе
+и отмене из любого источника (админка, публичная страница, входящий API внешней системы). Контракт
+конверта — `bookingWebhookEventSchema`, типы — `webhookEventTypeSchema`,
+`webhookDeliveryStatusSchema` (`packages/contracts/src/integration.ts`), таблицы —
+`webhook_endpoints` и `webhook_deliveries` (`apps/api/src/database/schema/integrations.ts`, созданы
+baseline-миграцией `0001_core_schema.sql`), модуль — `apps/api/src/modules/integrations/`.
+Архитектурное решение — [ADR-003: транзакционный outbox](/docs/adr/003-transactional-outbox).
 
-Планируемое поведение:
+## События [#events]
 
-- события: `booking.created` (создание), `booking.updated` (перенос), `booking.cancelled` (отмена
-  из любого источника), конверт `{ id, type, occurredAt, businessId, data: { booking } }`;
-- транзакционный outbox: запись в `webhook_deliveries` создаётся в той же транзакции, что и
-  изменение брони;
-- воркер доставки в `apps/api`: выборка `pending`-строк через `FOR UPDATE SKIP LOCKED`, HTTP POST с
-  таймаутом; заголовки `X-Webhook-Id`, `X-Webhook-Timestamp`,
-  `X-Webhook-Signature: sha256=<hex HMAC_SHA256(secret, timestamp + "." + rawBody)>`;
-- ретраи с экспоненциальной задержкой (5 с → 30 с → 2 мин → 10 мин → 30 мин), максимум 6 попыток,
-  затем статус `failed` с возможностью ручной переотправки;
-- админский API: CRUD `webhook-endpoints` (секрет показывается один раз, ротация), журнал
-  `webhook-deliveries` с фильтрами и повторной доставкой.
+| Событие | Когда публикуется | Источник |
+| --- | --- | --- |
+| `booking.created` | создание подтверждённой брони | админка (`POST /api/businesses/:businessId/bookings`), публичная страница (`POST /api/public/businesses/:slug/bookings`) |
+| `booking.updated` | перенос брони (новый интервал и сумма) | админка (`PATCH /api/businesses/:businessId/bookings/:bookingId`), входящий API (`PATCH /api/integrations/v1/bookings/:bookingId/status` — смена статуса на `completed`/`no_show`) |
+| `booking.cancelled` | отмена брони | админка (`POST .../bookings/:bookingId/cancel`), клиент (`POST /api/me/bookings/:bookingId/cancel`), входящий API (`POST /api/integrations/v1/bookings/:bookingId/cancel`) |
 
-Входящее направление — [Входящий API](/docs/integrations/incoming-api).
+Событие отправляется только активным endpoint'ам (`is_active = true`), в поле `events` которых есть
+тип события. Неактивные endpoint'ы и endpoint'ы без подписки на тип событий доставок не получают.
+Изменение статуса внешней системой публикует `booking.updated` (отдельного типа для смены статуса в
+`webhookEventTypeSchema` нет), отмена — `booking.cancelled`.
+
+## Конверт и payload [#payload]
+
+Тело запроса — JSON-конверт `bookingWebhookEventSchema`:
+
+```json
+{
+  "id": "30c4c6ff-f3ca-470f-aa1b-30baeb0a4181",
+  "type": "booking.created",
+  "occurredAt": "2026-12-26T11:52:00.000Z",
+  "businessId": "0aaa97cb-630c-418d-ad29-091c33d6a565",
+  "data": {
+    "booking": {
+      "id": "f3174393-d705-4783-b6d4-1c3729627c5f",
+      "businessId": "0aaa97cb-630c-418d-ad29-091c33d6a565",
+      "hallId": "dd1eb208-b541-4af8-b813-281de44f9914",
+      "clientUserId": null,
+      "clientName": "Анна",
+      "clientPhone": "+79001234567",
+      "createdByUserId": "fd66c88c-6656-40f9-87fd-9a4ae6f4de67",
+      "startsAt": "2027-03-10T07:00:00.000Z",
+      "endsAt": "2027-03-10T08:00:00.000Z",
+      "status": "confirmed",
+      "source": "admin",
+      "baseAmount": 150000,
+      "discountAmount": 15000,
+      "totalAmount": 135000,
+      "promoCodeId": "a99445ee-c481-42c5-a94d-1b31f4a7fc84",
+      "version": 1,
+      "cancelledAt": null,
+      "createdAt": "2026-12-26T11:52:00.000Z",
+      "updatedAt": "2026-12-26T11:52:00.000Z"
+    }
+  }
+}
+```
+
+- `data.booking` — сущность `bookingSchema` после изменения (для `booking.updated` — с новым
+  интервалом, суммами, `version` и статусом; для `booking.cancelled` — со статусом `cancelled` и
+  `cancelledAt`);
+- `id` конверта равен `webhook_deliveries.event_id` и передаётся в заголовке `X-Webhook-Id`.
+  Каждая доставка (endpoint × событие) получает собственный `id`, поэтому два endpoint'а одного
+  бизнеса независимо дедуплицируют свои события;
+- `occurredAt` — момент изменения брони; envelope строится `buildBookingWebhookEvent`, сырое тело
+  для подписи и отправки — `serializeWebhookEvent` (`integrations/domain/webhook-events.ts`);
+- формат JSON внутри `jsonb`-хранилища может менять порядок ключей; подписывается ровно та строка,
+  которая отправлена в HTTP-теле.
+
+## Транзакционный outbox [#outbox]
+
+Записи `webhook_deliveries` (`status: 'pending'`, `attempts: 0`, `next_attempt_at = occurredAt`,
+`event_id`, `event_type`, `payload` — конверт) создаются **в той же транзакции**, что и изменение
+брони, функцией `enqueueBookingWebhookDeliveries` (`integrations/webhook-outbox.ts`):
+
+- `BookingsRepository.createWithEvent` → `booking.created`;
+- `BookingsRepository.rescheduleWithEvent` → `booking.updated`;
+- `BookingsRepository.cancelWithEvent` → `booking.cancelled`;
+- `IncomingIntegrationsRepository.applyMutation` → `booking.updated` (смена статуса) или
+  `booking.cancelled` (отмена внешней системой).
+
+Свойства outbox:
+
+- если транзакция брони откатилась (например, `409 BOOKING_SLOT_TAKEN` или
+  `422 PROMO_CODE_LIMIT_REACHED`), доставки не создаются;
+- если бронь сохранена, событие гарантированно попадёт в журнал доставок, даже если процесс API
+  упадёт до HTTP-отправки: воркер подхватит `pending`-строку после рестарта;
+- endpoint'ы выбираются в момент изменения брони: последующая деактивация или смена списка событий
+  не удаляет уже поставленные в очередь доставки (деактивированный endpoint помечается `failed`
+  воркером, см. [ретраи](#retries)).
+
+## Подпись и заголовки [#signature]
+
+Каждая доставка — `POST <url endpoint>` с заголовками:
+
+| Заголовок | Значение |
+| --- | --- |
+| `Content-Type` | `application/json` |
+| `X-Webhook-Id` | `id` конверта (UUID, равен `webhook_deliveries.event_id`) |
+| `X-Webhook-Timestamp` | Unix-время отправки в секундах (строка) |
+| `X-Webhook-Signature` | `sha256=<hex HMAC_SHA256(secret, timestamp + "." + rawBody)>` |
+
+`secret` — секрет endpoint'а (`whsec_…`), показывается один раз при создании endpoint'а и при
+ротации (`POST .../rotate-secret`). `rawBody` — точная строка тела запроса. Функции
+`createWebhookSignature`, `verifyWebhookSignature`, `formatWebhookTimestamp`,
+`buildWebhookDeliveryHeaders` — `integrations/domain/webhook-signature.ts`.
+
+Проверка подписи на стороне получателя (Node.js):
+
+```ts
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+function verifyWebhook(
+  secret: string,
+  timestamp: string,
+  rawBody: string,
+  signatureHeader: string,
+): boolean {
+  const expected = `sha256=${createHmac('sha256', secret)
+    .update(`${timestamp}.${rawBody}`)
+    .digest('hex')}`;
+  const expectedBuffer = Buffer.from(expected);
+  const receivedBuffer = Buffer.from(signatureHeader);
+  return (
+    expectedBuffer.length === receivedBuffer.length &&
+    timingSafeEqual(expectedBuffer, receivedBuffer)
+  );
+}
+```
+
+Детерминированный вектор для самопроверки: `secret = 'whsec_test_secret'`,
+`timestamp = '1700000000'`, `rawBody = '{"id":"evt_1","type":"booking.created"}'` →
+`X-Webhook-Signature: sha256=f2554328e7ed4743374249c0b5c9ab349e504446977c95d3aff5883bd46c6089`.
+Рекомендуется отклонять (или помечать) доставки с устаревшим `X-Webhook-Timestamp` и
+дедуплицировать обработку по `X-Webhook-Id`.
+
+## Воркер доставки и ретраи [#retries]
+
+Воркер `WebhookDeliveryWorker` (`integrations/webhook-delivery.worker.ts`) работает внутри процесса
+API на интервале и запускается через `onModuleInit`:
+
+| Переменная | По умолчанию | Смысл |
+| --- | --- | --- |
+| `WEBHOOK_WORKER_ENABLED` | включён (кроме `NODE_ENV=test`, если флаг не задан) | явно выключить воркер (`false`) |
+| `WEBHOOK_WORKER_INTERVAL_MS` | `2000` | интервал опроса outbox (мс, 100–3 600 000) |
+| `WEBHOOK_DELIVERY_TIMEOUT_MS` | `5000` | таймаут одного HTTP POST (`AbortSignal.timeout`) |
+| `WEBHOOK_DELIVERY_BATCH_SIZE` | `10` | размер выборки за один проход |
+
+Один проход `runOnce()`:
+
+1. **Захват батча.** `WebhookDeliveriesRepository.claimDueDeliveries` в транзакции выбирает
+   `pending`-доставки с `next_attempt_at <= now()` (`ORDER BY next_attempt_at, created_at LIMIT N`)
+   через `SELECT ... FOR UPDATE SKIP LOCKED`, увеличивает `attempts` на 1 и арендует строки:
+   `next_attempt_at = now() + timeout + 15 c`. Пока попытка в полёте, другой проход/инстанс строку не
+   возьмёт; если воркер упал, строка снова станет доступной после аренды (попытка уже учтена).
+2. **Отправка.** Если endpoint активен, тело сериализуется, подписывается секретом endpoint'а
+   (актуальным на момент попытки — после ротации используется новый секрет) и отправляется через
+   `WebhookDeliverySender` с таймаутом. `2xx` — успех; иной статус, сетевая ошибка или таймаут —
+   неудачная попытка (пишутся `last_response_status` и `last_error`, таймауты, сетевые и
+   HTTP-ошибки логируются).
+3. **Результат.** Успех → `status = 'delivered'`, `delivered_at`, `last_response_status`,
+   `last_error = null`. Неудача → `status = 'pending'` и следующая попытка по расписанию
+   экспоненциальной задержки (`getWebhookRetryDelayMs` / `calculateNextAttemptAt`,
+   `integrations/domain/webhook-retry.ts`).
+
+| Неудачная попытка | Задержка до следующей | `next_attempt_at` |
+| --- | --- | --- |
+| 1 | 5 секунд | `failedAt + 5 с` |
+| 2 | 30 секунд | `failedAt + 30 с` |
+| 3 | 2 минуты | `failedAt + 2 мин` |
+| 4 | 10 минут | `failedAt + 10 мин` |
+| 5 | 30 минут | `failedAt + 30 мин` |
+| 6 | — (dead letter) | `status = 'failed'` |
+
+Максимум попыток — `WEBHOOK_MAX_ATTEMPTS = 6`. Если endpoint деактивирован до попытки, доставка
+сразу переводится в `failed` с `last_error = 'Webhook endpoint is inactive'`. Переполнение очереди
+и ошибки БД логируются; перекрывающиеся проходы пропускаются (`isRunning`).
+
+## Dead letter и ручная переотправка [#dead-letter]
+
+После 6 неудачных попыток доставка получает `status = 'failed'` (dead letter) и больше не
+выбирается воркером автоматически; её `last_error`, `last_response_status` и `payload` доступны в
+журнале. Ручная переотправка — `POST /api/businesses/:businessId/webhook-deliveries/:deliveryId/retry`:
+
+- доступна только для `failed`; для `pending`/`delivered` → `409 CONFLICT`;
+- сбрасывает `attempts = 0`, `status = 'pending'`, `next_attempt_at = now()` (новый полный цикл до
+  6 попыток); `last_error`/`last_response_status` сохраняются до результата следующей попытки;
+- воркер подхватывает доставку на ближайшем проходе; `delivered_at` обнулять не требуется — при
+  успехе он перезаписывается.
+
+## API [#api]
+
+Все админские маршруты требуют сессию и членство в бизнесе (`AuthGuard` + `BusinessMemberGuard`);
+управлять интеграциями могут и `owner`, и `admin`. Чужой бизнес → `404 BUSINESS_NOT_FOUND`;
+неизвестный/чужой/некорректный id endpoint'а или доставки → `404 WEBHOOK_ENDPOINT_NOT_FOUND` /
+`404 WEBHOOK_DELIVERY_NOT_FOUND`.
+
+| Метод и путь | Успех | Описание |
+| --- | --- | --- |
+| `GET /api/businesses/:businessId/webhook-endpoints` | `200` | список endpoint'ов без секретов (`WebhookEndpoint[]`), сортировка `createdAt` desc |
+| `POST /api/businesses/:businessId/webhook-endpoints` | `201` | создать endpoint (`createWebhookEndpointSchema`: `{ url, events, isActive? }`) → `WebhookEndpointWithSecret` с одноразовым `secret` (`whsec_…`) |
+| `PATCH /api/businesses/:businessId/webhook-endpoints/:endpointId` | `200` | изменить `url`, `events` и/или `isActive` (`updateWebhookEndpointSchema`) → `WebhookEndpoint` без секрета |
+| `POST /api/businesses/:businessId/webhook-endpoints/:endpointId/rotate-secret` | `200` | сгенерировать новый секрет подписи → `WebhookEndpointWithSecret` (новый `secret` показывается один раз) |
+| `DELETE /api/businesses/:businessId/webhook-endpoints/:endpointId` | `204` | **мягкая деактивация** (`is_active = false`, идемпотентно); endpoint и журнал доставок сохраняются, вернуть можно через `PATCH { isActive: true }` |
+| `GET /api/businesses/:businessId/webhook-deliveries?status=&eventType=` | `200` | журнал доставок (`WebhookDelivery[]`, сортировка `createdAt` desc) с фильтрами `status` (`pending`/`delivered`/`failed`) и `eventType` (`webhookDeliveriesQuerySchema`); неизвестное значение → `400 VALIDATION_FAILED` |
+| `POST /api/businesses/:businessId/webhook-deliveries/:deliveryId/retry` | `200` | ручная переотправка `failed`-доставки → обновлённая `WebhookDelivery` (`pending`, `attempts: 0`) |
+
+## Ошибки [#errors]
+
+Формат единый: `{ code, message, details?, requestId }` ([справочник API](/docs/api-reference#errors)).
+
+| Код | HTTP | Когда возникает |
+| --- | --- | --- |
+| `VALIDATION_FAILED` | 400 | `createWebhookEndpointSchema` / `updateWebhookEndpointSchema` (некорректный URL, пустой список событий, дубли или неизвестные события, лишние поля) или неверный `status`/`eventType` в query журнала |
+| `WEBHOOK_ENDPOINT_NOT_FOUND` | 404 | endpoint не найден в бизнесе или некорректный UUID |
+| `WEBHOOK_DELIVERY_NOT_FOUND` | 404 | доставка не найдена в бизнесе или некорректный UUID |
+| `CONFLICT` | 409 | попытка переотправить `pending`/`delivered`-доставку (только `failed` можно повторить) |
+| `BUSINESS_NOT_FOUND` | 404 | чужой или несуществующий бизнес |
+| `UNAUTHORIZED` | 401 | нет/невалидна сессия |
+
+## Frontend [#frontend]
+
+Страница `/admin/$businessId/integrations` (`apps/web/src/routes/admin/$businessId/integrations.tsx`,
+`features/integrations/integrations-page.tsx`), пункт «Интеграции» в навигации бизнеса. Вкладки —
+UI SDK `Tabs` (`TabsList`/`TabsTab`/`TabsPanel`, клавиатурная навигация UI SDK):
+
+- **Webhooks**: список endpoint'ов (URL, события-бейджи, статус «Активен/Неактивен», даты);
+  создание/редактирование в `WebhookEndpointFormDialog` (URL с дефолтом
+  `http://mock-external:3003/webhooks/booking`, чекбоксы событий, активность); «Ротировать секрет»
+  и создание endpoint'а открывают `SecretRevealDialog` с одноразовым секретом и кнопкой
+  копирования (`CopyButton`); «Деактивировать»/«Активировать». Журнал доставок — таблица с
+  фильтрами по статусу и событию (Select UI SDK), кнопкой «Обновить», фоновым обновлением каждые
+  10 секунд, диалогом просмотра payload и ответа (`Dialog`), кнопкой «Повторить» у `failed`-доставок
+  с тостом «Доставка поставлена в очередь». Ключи TanStack Query:
+  `['businesses','detail',businessId,'integrations','webhook-endpoints']` и
+  `…, 'webhook-deliveries', status | null, eventType | null` (`features/integrations/queries.ts`);
+  мутации инвалидируют соответствующий префикс.
+- **API-ключи**: форма создания (название), показ ключа один раз в `SecretRevealDialog`, список
+  (имя, префикс `hb_live_…`, создан, последнее использование, статус), «Отозвать» (destructive).
+- Подсказка про `mock-external` с адресом UI (`http://localhost:3003`), URL webhook-endpoint
+  (`http://mock-external:3003/webhooks/booking`) и ссылкой на
+  [Mock внешняя система](/docs/integrations/mock-external).
+- Ошибки переводятся `getIntegrationErrorMessage`; даты показываются в таймзоне бизнеса
+  (`formatIntegrationDateTime`).
+
+## Тесты [#tests]
+
+| Файл | Что проверяет |
+| --- | --- |
+| `apps/api/src/modules/integrations/domain/webhook-signature.spec.ts` (4) | детерминированный вектор HMAC-SHA256, формат Unix-таймстампа, `verifyWebhookSignature` (валидная/подменённые подпись, секрет, таймстамп, тело), сборка заголовков доставки |
+| `apps/api/src/modules/integrations/domain/webhook-retry.spec.ts` (3) | расписание 5 с → 30 с → 2 мин → 10 мин → 30 мин, dead letter после 6 попыток, `next_attempt_at`, `RangeError` на некорректный номер попытки |
+| `apps/api/src/modules/integrations/domain/webhook-events.spec.ts` (2) | конверт `bookingWebhookEventSchema` (`id`, `type`, `occurredAt`, `businessId`, `data.booking`) и его сериализация как raw body |
+| `apps/api/src/modules/integrations/integrations.controller.spec.ts` (5) | HTTP-поток админского API: 401/404 и права `owner`/`admin`; создание endpoint'а с одноразовым секретом, список без секрета, `PATCH`, ротация секрета, мягкая деактивация и активация, валидация; журнал доставок с фильтрами и повтор только `failed` (`409 CONFLICT` для остальных); API-ключи с одноразовым секретом, хешем в репозитории, отзывом и идемпотентностью |
+| `apps/mock-external/src/webhooks/webhook-signature.spec.ts` | проверка подписи в mock-сервисе на том же детерминированном векторе |
+
+Сквозная доставка (outbox → воркер → `mock-external`), ретраи с реальной задержкой, dead letter,
+ручная переотправка и событие `booking.updated` при внешней смене статуса проверены в Docker Compose
+(curl + SQL): см. [Mock внешняя система](/docs/integrations/mock-external#scenario).

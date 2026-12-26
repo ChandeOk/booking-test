@@ -233,27 +233,48 @@ findBooking(
 пересчитывается при переносе; отмена возвращает лимит. Модель, порядок проверок, ошибки и примеры —
 [Промокоды и скидки](/docs/features/promo-codes).
 
-### Интеграции: администрирование (этап 9)
+### Интеграции: администрирование (этап 9 — реализовано) [#integrations]
 
-| Метод и путь | Описание |
-| --- | --- |
-| `GET/POST /businesses/:businessId/webhook-endpoints` | список / создание endpoint (`createWebhookEndpointSchema`, секрет показывается один раз) |
-| `PATCH/DELETE /businesses/:businessId/webhook-endpoints/:endpointId` | изменение / удаление endpoint |
-| `POST /businesses/:businessId/webhook-endpoints/:endpointId/rotate-secret` | ротация секрета подписи |
-| `GET /businesses/:businessId/webhook-deliveries?status=&eventType=` | журнал доставок |
-| `POST /businesses/:businessId/webhook-deliveries/:deliveryId/retry` | ручная переотправка |
-| `GET/POST /businesses/:businessId/api-keys` | список / создание API-ключа (секрет показывается один раз) |
-| `DELETE /businesses/:businessId/api-keys/:apiKeyId` | отзыв API-ключа |
+Все маршруты требуют сессию и членство в бизнесе (`AuthGuard` + `BusinessMemberGuard`); управлять
+интеграциями могут `owner` и `admin`. Секреты показываются один раз — при создании endpoint'а,
+ротации секрета и создании API-ключа.
 
-### Входящий API внешней системы (этап 9)
+| Метод и путь | Успех | Описание |
+| --- | --- | --- |
+| `GET /businesses/:businessId/webhook-endpoints` | `200` | список endpoint'ов без секретов (`WebhookEndpoint[]`), сортировка `createdAt` desc |
+| `POST /businesses/:businessId/webhook-endpoints` | `201` | создать endpoint (`createWebhookEndpointSchema` `{ url, events, isActive? }`) → `WebhookEndpointWithSecret` с одноразовым `secret` |
+| `PATCH /businesses/:businessId/webhook-endpoints/:endpointId` | `200` | изменить `url`, `events`, `isActive` (`updateWebhookEndpointSchema`) |
+| `POST /businesses/:businessId/webhook-endpoints/:endpointId/rotate-secret` | `200` | ротация секрета подписи → `WebhookEndpointWithSecret` |
+| `DELETE /businesses/:businessId/webhook-endpoints/:endpointId` | `204` | мягкая деактивация (`is_active = false`, идемпотентно); журнал доставок сохраняется |
+| `GET /businesses/:businessId/webhook-deliveries?status=&eventType=` | `200` | журнал доставок (`webhookDeliveriesQuerySchema` → `WebhookDelivery[]`), фильтры `status` и `eventType` |
+| `POST /businesses/:businessId/webhook-deliveries/:deliveryId/retry` | `200` | ручная переотправка только `failed`-доставки: `pending`, `attempts: 0` (иначе `409 CONFLICT`) |
+| `GET /businesses/:businessId/api-keys` | `200` | список API-ключей без секрета и хеша, включая отозванные |
+| `POST /businesses/:businessId/api-keys` | `201` | создать API-ключ (`createApiKeySchema` `{ name }`) → `{ apiKey, secret }` с одноразовым `hb_live_…` |
+| `DELETE /businesses/:businessId/api-keys/:apiKeyId` | `204` | отзыв ключа (`revoked_at = now()`, идемпотентно) |
 
-Версионируется префиксом `/integrations/v1/...`; требуется `X-Api-Key` (бизнес определяется по
-ключу) и `Idempotency-Key` для мутаций.
+Ошибки: `404 WEBHOOK_ENDPOINT_NOT_FOUND`, `WEBHOOK_DELIVERY_NOT_FOUND`, `API_KEY_NOT_FOUND`; `409
+CONFLICT` (повтор не-`failed` доставки); `400 VALIDATION_FAILED`. События, подпись, ретраи и
+журнал — [Исходящие webhooks](/docs/integrations/outgoing-webhooks).
 
-| Метод и путь | Описание |
-| --- | --- |
-| `PATCH /integrations/v1/bookings/:bookingId/status` | смена статуса на `completed` или `no_show` (`incomingBookingStatusUpdateSchema`) |
-| `POST /integrations/v1/bookings/:bookingId/cancel` | отмена брони из внешней системы (`incomingBookingCancelSchema`); ответ — `incomingMutationResponseSchema` |
+### Входящий API внешней системы (этап 9 — реализовано) [#incoming-api]
+
+Базовый путь — `/api/integrations/v1/bookings`. Маршруты помечены `@Public()` (cookie-сессия не
+нужна) и защищены `ApiKeyGuard`: требуется заголовок `X-Api-Key` (бизнес определяется по ключу,
+хранится только SHA-256 хеш) и обязательный `Idempotency-Key` (1–128 символов) для мутаций. Ответ
+`incomingMutationResponseSchema` `{ booking, changed }`; повтор с тем же ключом и телом возвращает
+сохранённый ответ с заголовком `Idempotency-Replayed: true`; тот же ключ с другим запросом →
+`409 IDEMPOTENCY_KEY_REUSED`; уже достигнутый целевой статус с новым ключом → `200` с
+`changed: false` без новых событий.
+
+| Метод и путь | Успех | Описание |
+| --- | --- | --- |
+| `PATCH /integrations/v1/bookings/:bookingId/status` | `200` | смена статуса `confirmed → completed \| no_show` (`incomingBookingStatusUpdateSchema`); пишет `booking_events` (`status_changed`, `actor_type: external`) и публикует `booking.updated` |
+| `POST /integrations/v1/bookings/:bookingId/cancel` | `200` | отмена брони из внешней системы (`incomingBookingCancelSchema` `{ reason? }`): освобождает слот, заполняет `cancelled_at`, возвращает лимит промокода, пишет `booking_events` (`cancelled`, `actor_type: external`) и публикует `booking.cancelled` |
+
+Ошибки: `401 INVALID_API_KEY`, `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED`, `404
+BOOKING_NOT_FOUND` (чужая или неизвестная бронь), `409 INVALID_STATUS_TRANSITION`, `409
+IDEMPOTENCY_KEY_REUSED`. Матрица переходов, идемпотентность и примеры —
+[Входящий API](/docs/integrations/incoming-api).
 
 ## Соглашения по спискам и фильтрам (план)
 
@@ -283,5 +304,5 @@ findBooking(
 | `pricing.ts` | `pricingRuleSchema`, `createPricingRuleSchema`, `updatePricingRuleSchema`, `quoteRequestSchema`, `quoteResponseSchema` |
 | `booking.ts` | `createAdminBookingSchema`, `createPublicBookingSchema`, `rescheduleBookingSchema`, `cancelBookingSchema`, `bookingSchema`, `bookingEventSchema`, `availabilityQuerySchema`, `availabilityResponseSchema`, лимиты длительности |
 | `promo.ts` | `createPromoCodeSchema`, `updatePromoCodeSchema`, `promoCodeSchema` |
-| `integration.ts` | webhook-endpoints, журнал доставок, API-ключи, входящие события, конверт webhook-события |
+| `integration.ts` | webhook-endpoints, журнал доставок (`webhookDeliveriesQuerySchema`), API-ключи, входящие события, `idempotencyKeySchema`, конверт webhook-события (`bookingWebhookEventSchema`) |
 | `health.ts` | `healthResponseSchema` |

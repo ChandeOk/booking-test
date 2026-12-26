@@ -219,7 +219,7 @@ function UiKitPage() {
             </TabsList>
             <TabsPanel value="calendar">Единый календарь всех залов и брони.</TabsPanel>
             <TabsPanel value="pricing">Тарифные правила и расчёт стоимости зала.</TabsPanel>
-            <TabsPanel value="integrations">Webhooks, API-ключи и mock-сервис (этап 9).</TabsPanel>
+            <TabsPanel value="integrations">Webhooks, API-ключи и mock-сервис.</TabsPanel>
           </Tabs>
         </div>
       </section>

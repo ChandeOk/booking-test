@@ -1,4 +1,9 @@
 {
   "title": "Интеграции",
-  "pages": ["index", "outgoing-webhooks", "incoming-api"]
+  "pages": [
+    "index",
+    "outgoing-webhooks",
+    "incoming-api",
+    "mock-external"
+  ]
 }

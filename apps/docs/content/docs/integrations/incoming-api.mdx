@@ -1,35 +1,172 @@
 ---
 title: Входящий API для внешних систем
-description: Смена статуса и отмена брони внешней системой, X-Api-Key и идемпотентность по Idempotency-Key (этап 9)
+description: Смена статуса и отмена брони внешней системой, X-Api-Key, Idempotency-Key, матрица переходов и коды ошибок (этап 9)
 ---
 
-Раздел будет наполнен в **этапе 9**. Контракты — `incomingBookingStatusUpdateSchema`,
-`incomingBookingCancelSchema`, `incomingMutationResponseSchema` (`packages/contracts/src/integration.ts`),
-таблицы — `api_keys`, `idempotency_keys`, `booking_events`.
+Внешняя система (например, CRM) может завершить бронь, отметить неявку или отменить бронь через
+входящий API платформы. Контракты — `incomingBookingStatusUpdateSchema`,
+`incomingBookingCancelSchema`, `incomingMutationResponseSchema`, `idempotencyKeySchema`
+(`packages/contracts/src/integration.ts`), таблицы — `api_keys`, `idempotency_keys`,
+`booking_events`, модуль — `apps/api/src/modules/integrations/`. Базовый путь —
+`/api/integrations/v1/bookings`.
 
-Планируемое поведение:
+## Аутентификация по API-ключу [#auth]
 
-- аутентификация — заголовок `X-Api-Key` (ключ хранится хешем, отзыв через `revoked_at`); бронь
-  ищется только в бизнесе ключа, иначе `404 BOOKING_NOT_FOUND`; невалидный или отозванный ключ —
-  `401 INVALID_API_KEY`;
-- `PATCH /api/integrations/v1/bookings/:bookingId/status` — перевод `confirmed` → `completed` или
-  `no_show`;
-- `POST /api/integrations/v1/bookings/:bookingId/cancel` — отмена из внешней системы: освобождает
-  слот, заполняет `cancelled_at`, пишет `booking_events` (`actor_type = 'external'`) и событие
-  `booking.cancelled` в outbox;
-- ответ — `incomingMutationResponseSchema` `{ booking, changed }`; `changed = false`, если бронь уже
-  была в целевом статусе (идемпотентный no-op без дубля события);
-- недопустимый переход — `409 INVALID_STATUS_TRANSITION`; конкурентные вызовы защищены транзакцией и
-  блокировкой строки брони (`SELECT ... FOR UPDATE`).
+- Заголовок **`X-Api-Key`** обязателен для каждого запроса. Ключ выдаётся в админке:
+  `POST /api/businesses/:businessId/api-keys` (`{ name }`) возвращает `{ apiKey, secret }`;
+  полностью секрет (`hb_live_<base64url>`) показывается один раз, в `api_keys` хранятся только
+  префикс `key_prefix` (12 символов для отображения) и `key_hash = SHA-256(secret)` (уникальный
+  индекс `api_keys_key_hash_unique`).
+- `ApiKeyGuard` (`integrations/guards/api-key.guard.ts`) хеширует предъявленный ключ, ищет строку по
+  `key_hash` и проверяет `revoked_at IS NULL`. При успехе в запрос кладётся
+  `integrationActor = { businessId, apiKeyId }`, а `last_used_at` обновляется. Маршруты входящего API
+  помечены `@Public()` (сессионная cookie не нужна), но защищены `ApiKeyGuard`.
+- Нет заголовка, пустой, неизвестный или отозванный ключ → `401 INVALID_API_KEY`.
+- **Тенант-скоуп:** бизнес берётся только из ключа; бронь ищется по
+  `bookings.business_id = integrationActor.businessId AND id = :bookingId`. Чужая, несуществующая
+  или некорректный UUID бронь → `404 BOOKING_NOT_FOUND` (существование чужих броней не раскрывается).
+- Отзыв ключа — `DELETE /api/businesses/:businessId/api-keys/:apiKeyId` (`revoked_at = now()`,
+  идемпотентно; строка остаётся в списке со статусом «Отозван»).
+
+## Эндпоинты [#endpoints]
+
+| Метод и путь | Тело | Ответ `200` | Описание |
+| --- | --- | --- | --- |
+| `PATCH /api/integrations/v1/bookings/:bookingId/status` | `{ "status": "completed" \| "no_show" }` (`incomingBookingStatusUpdateSchema`) | `{ "booking": Booking, "changed": true \| false }` | перевод `confirmed` → `completed` или `no_show` |
+| `POST /api/integrations/v1/bookings/:bookingId/cancel` | `{ "reason"?: string }` (`incomingBookingCancelSchema`, `reason` до 500 символов) | `{ "booking": Booking, "changed": true \| false }` | отмена из внешней системы: освобождает слот, заполняет `cancelled_at`, возвращает лимит промокода |
+
+Что происходит при изменении (`changed: true`) в одной транзакции `IncomingIntegrationsRepository.applyMutation`:
+
+- **Смена статуса:** `status = completed | no_show`, `version + 1`, `updated_at = now()`;
+  в `booking_events` пишется `type = 'status_changed'`, `actor_type = 'external'`,
+  `actor_user_id = null`, `payload = { previousStatus, status, changedBy: 'external', apiKeyId }`;
+  в outbox добавляется событие **`booking.updated`** для активных подписанных webhook-endpoint'ов
+  (конверт содержит обновлённую бронь со статусом `completed`/`no_show`).
+- **Отмена:** `status = 'cancelled'`, `cancelled_at = now()`, `version + 1`; если у брони был
+  применён промокод, освобождается `promo_redemptions.released_at` и уменьшается
+  `promo_codes.used_count` (`greatest(used_count − 1, 0)`) — как при обычной отмене
+  ([промокоды](/docs/features/promo-codes#release)); событие `booking_events` — `type = 'cancelled'`,
+  `actor_type = 'external'`, `payload = { reason, previousStatus, status, cancelledAt,
+  cancelledBy: 'external', apiKeyId, promoCodeId }`; в outbox — **`booking.cancelled`**. Слот сразу
+  свободен в `availability` и для новых броней.
+- **Повтор с новым ключом при уже достигнутом целевом статусе** (`changed: false`): бронь и
+  `version` не меняются, `booking_events` и outbox не пишутся, ответ `200 { booking, changed: false }`,
+  а запись идемпотентности сохраняется под новым ключом.
+
+## Матрица переходов [#transitions]
+
+Чистая функция `decideIncomingBookingMutation(currentStatus, targetStatus)`
+(`integrations/domain/incoming-rules.ts`): `apply` — статус меняется; `noop` — целевой статус уже
+достигнут (`changed: false`); `conflict` — `409 INVALID_STATUS_TRANSITION`.
+
+| Текущий статус | `completed` | `no_show` | `cancelled` (cancel) |
+| --- | --- | --- | --- |
+| `confirmed` | `apply` | `apply` | `apply` |
+| `completed` | `noop` (`changed: false`) | `conflict` (`409`) | `conflict` (`409`) |
+| `no_show` | `conflict` (`409`) | `noop` (`changed: false`) | `conflict` (`409`) |
+| `cancelled` | `conflict` (`409`) | `conflict` (`409`) | `noop` (`changed: false`) |
+
+Конкурентные вызовы по одной брони сериализуются транзакцией: строка брони читается
+`SELECT ... FOR UPDATE`, поэтому два одновременных запроса не применят переход дважды и не создадут
+дубль событий.
 
 ## Идемпотентность [#idempotency]
 
-- Заголовок `Idempotency-Key` обязателен для входящих мутаций (без него — `400 IDEMPOTENCY_KEY_REQUIRED`).
-- Ключ хранится в `idempotency_keys` с уникальностью `(business_id, key)` вместе с хешем тела запроса
-  (`request_hash`), статусом и телом ответа.
-- Повтор с тем же ключом и тем же телом возвращает сохранённый ответ без повторной операции.
-- Тот же ключ с другим телом — `409 IDEMPOTENCY_KEY_REUSED`.
-- Повтор события с новым ключом, когда бронь уже в целевом статусе, — `200` с `changed: false`.
+Заголовок **`Idempotency-Key`** обязателен для обеих входящих мутаций: значение обрезается
+(`idempotencyKeySchema`: 1–128 символов). Без заголовка или с пустым значением —
+`400 IDEMPOTENCY_KEY_REQUIRED` (проверяется после аутентификации).
 
-См. также [Исходящие webhooks](/docs/integrations/outgoing-webhooks) и
-[справочник API](/docs/api-reference#errors).
+- Ключ хранится в `idempotency_keys` с уникальностью `(business_id, key)` вместе с
+  `request_hash`, `response_status` и `response_body` (JSONB). Запросы с одинаковым ключом разных
+  бизнесов независимы.
+- `request_hash = SHA-256("METHOD path\n<stable JSON body>")` (`buildIncomingRequestHash`): метод,
+  путь с `bookingId` и тело с отсортированными рекурсивно ключами. Поэтому `{ "status": "completed" }`
+  и `{ "status": "completed", "extra": 1 }` после `z.object()`-валидации (лишние ключи
+  вырезаются) дают одинаковый хеш, а другой статус, причина, бронь или действие — разный.
+- **Повтор с тем же ключом и тем же телом** → сохранённый ответ без повторной операции; в ответе
+  заголовок **`Idempotency-Replayed: true`**, тело и статус совпадают с исходным ответом
+  (ключи JSONB могут быть в другом порядке).
+- **Тот же ключ с другим телом/бронью/действием** → `409 IDEMPOTENCY_KEY_REUSED`.
+- **Повтор события с новым ключом**, когда бронь уже в целевом статусе → `200` с `changed: false`
+  без нового изменения и без дубля события (см. [матрицу](#transitions)).
+- Ошибочные ответы (`409 INVALID_STATUS_TRANSITION`, `409 IDEMPOTENCY_KEY_REUSED`, `400`, `404`) не
+  сохраняются в `idempotency_keys`: повтор с тем же ключом после исправления состояния выполнится
+  заново.
+- Гонка двух запросов с одним ключом к разным броням: побеждает первый вставивший запись; второй
+  получает конфликт уникального индекса, откатывает свои изменения и возвращает сохранённый ответ
+  (или `409 IDEMPOTENCY_KEY_REUSED`, если хеш отличается).
+
+## API [#api]
+
+Админское управление ключами (доступно `owner` и `admin`, `AuthGuard` + `BusinessMemberGuard`):
+
+| Метод и путь | Успех | Описание |
+| --- | --- | --- |
+| `GET /api/businesses/:businessId/api-keys` | `200` | список ключей без секрета и хеша (`ApiKey[]`), включая отозванные; сортировка `createdAt` desc |
+| `POST /api/businesses/:businessId/api-keys` | `201` | создать ключ (`createApiKeySchema`: `{ name }`, 1–80 символов) → `ApiKeyWithSecret` `{ apiKey, secret }` с одноразовым `secret` (`hb_live_…`) |
+| `DELETE /api/businesses/:businessId/api-keys/:apiKeyId` | `204` | отозвать ключ (`revoked_at = now()`), идемпотентно; неизвестный/чужой/некорректный id → `404 API_KEY_NOT_FOUND` |
+
+Входящие маршруты внешней системы (аутентификация `X-Api-Key` + обязательный `Idempotency-Key`):
+
+| Метод и путь | Успех | Описание |
+| --- | --- | --- |
+| `PATCH /api/integrations/v1/bookings/:bookingId/status` | `200` | `incomingBookingStatusUpdateSchema` → `incomingMutationResponseSchema`; `401 INVALID_API_KEY`, `400 IDEMPOTENCY_KEY_REQUIRED`, `404 BOOKING_NOT_FOUND`, `409 INVALID_STATUS_TRANSITION`, `409 IDEMPOTENCY_KEY_REUSED` |
+| `POST /api/integrations/v1/bookings/:bookingId/cancel` | `200` | `incomingBookingCancelSchema` → `incomingMutationResponseSchema`; те же ошибки |
+
+## Ошибки [#errors]
+
+Формат единый: `{ code, message, details?, requestId }` ([справочник API](/docs/api-reference#errors)).
+
+| Код | HTTP | Когда возникает |
+| --- | --- | --- |
+| `INVALID_API_KEY` | 401 | `X-Api-Key` отсутствует, пустой, неизвестный или отозванный |
+| `IDEMPOTENCY_KEY_REQUIRED` | 400 | нет заголовка `Idempotency-Key` или он пустой/длиннее 128 символов |
+| `VALIDATION_FAILED` | 400 | тело не прошло `incomingBookingStatusUpdateSchema` (например, `status: 'cancelled'` в status-эндпоинте) или `incomingBookingCancelSchema` (`reason` длиннее 500 символов) |
+| `BOOKING_NOT_FOUND` | 404 | бронь не найдена в бизнесе ключа, чужая или `bookingId` не UUID |
+| `INVALID_STATUS_TRANSITION` | 409 | переход из терминального статуса в другой (см. [матрицу](#transitions)) |
+| `IDEMPOTENCY_KEY_REUSED` | 409 | тот же `Idempotency-Key` использован с другим телом, бронью или действием |
+
+## Примеры [#examples]
+
+Завершить бронь (повтор с тем же ключом вернёт сохранённый ответ и заголовок
+`Idempotency-Replayed: true`):
+
+```bash
+curl -X PATCH http://localhost:3000/api/integrations/v1/bookings/$BOOKING_ID/status \
+  -H 'Content-Type: application/json' \
+  -H "X-Api-Key: $API_KEY" \
+  -H 'Idempotency-Key: crm-status-0001' \
+  -d '{"status":"completed"}'
+# 200 { "booking": { "status": "completed", "version": 2, ... }, "changed": true }
+```
+
+Повтор с тем же ключом и другим телом:
+
+```bash
+curl -i -X PATCH http://localhost:3000/api/integrations/v1/bookings/$BOOKING_ID/status \
+  -H 'Content-Type: application/json' -H "X-Api-Key: $API_KEY" \
+  -H 'Idempotency-Key: crm-status-0001' -d '{"status":"no_show"}'
+# 409 { "code": "IDEMPOTENCY_KEY_REUSED", "message": "Idempotency-Key was already used with a different request", ... }
+```
+
+Отмена из внешней системы:
+
+```bash
+curl -X POST http://localhost:3000/api/integrations/v1/bookings/$BOOKING_ID/cancel \
+  -H 'Content-Type: application/json' -H "X-Api-Key: $API_KEY" \
+  -H 'Idempotency-Key: crm-cancel-0001' -d '{"reason":"Клиент отменил по телефону"}'
+# 200 { "booking": { "status": "cancelled", "cancelledAt": "2026-12-26T12:00:00.000Z", ... }, "changed": true }
+```
+
+Повторная отмена с новым ключом → `200 { "changed": false, "booking": { "status": "cancelled", ... } }`;
+попытка завершить уже отменённую бронь → `409 INVALID_STATUS_TRANSITION`.
+
+## Тесты [#tests]
+
+| Файл | Что проверяет |
+| --- | --- |
+| `apps/api/src/modules/integrations/domain/incoming-rules.spec.ts` (4) | полная матрица переходов `confirmed/completed/cancelled/no_show` × `completed/no_show/cancelled`; стабильность `request_hash` к порядку ключей и различие при смене метода, пути, брони или тела; `decideIdempotencyReplay` (`execute`/`replay`/`conflict`) |
+| `apps/api/src/modules/integrations/incoming.controller.spec.ts` (4) | HTTP-поток: `401 INVALID_API_KEY` без ключа/с неизвестным/отозванным, `400 IDEMPOTENCY_KEY_REQUIRED`, `400 VALIDATION_FAILED`; смена статуса `confirmed → completed` (`changed: true`, `booking_events.status_changed` с `actor_type = external`, outbox `booking.updated`, `last_used_at`); replay с `Idempotency-Replayed: true` без нового изменения/события; `409 IDEMPOTENCY_KEY_REUSED`; `noop` с новым ключом (`changed: false`); `409 INVALID_STATUS_TRANSITION`; изоляция чужих/некорректных броней (`404`); отмена внешней системой (освобождение слота, `cancelled_at`, возврат лимита промокода, событие `cancelled`, outbox `booking.cancelled`), replay и повторная отмена `changed: false` |
+| `apps/mock-external/src/integrations/incoming-client.service.spec.ts` | формирование `PATCH .../status` и `POST .../cancel`, заголовки `X-Api-Key`/`Idempotency-Key`, разбор ответа и заголовка `Idempotency-Replayed`, ошибки API, отсутствие ключа и сетевые ошибки |
+
+Сквозной сценарий с реальным API и `mock-external` — [Mock внешняя система](/docs/integrations/mock-external#scenario).

@@ -120,6 +120,37 @@ export const webhookDeliverySchema = z.object({
 export type WebhookDelivery = z.infer<typeof webhookDeliverySchema>;
 
 /**
+ * Query parameters of `GET /api/businesses/:businessId/webhook-deliveries`.
+ *
+ * @remarks Both filters are optional; unknown values fail validation with `400 VALIDATION_FAILED`. See {@link http://localhost:3002/docs/integrations/outgoing-webhooks#api | Outgoing webhook API}.
+ */
+export const webhookDeliveriesQuerySchema = z.object({
+  status: webhookDeliveryStatusSchema.optional(),
+  eventType: webhookEventTypeSchema.optional(),
+});
+
+/**
+ * Query parameters of `GET /api/businesses/:businessId/webhook-deliveries`.
+ *
+ * @remarks See {@link http://localhost:3002/docs/integrations/outgoing-webhooks#api | Outgoing webhook API}.
+ */
+export type WebhookDeliveriesQuery = z.infer<typeof webhookDeliveriesQuerySchema>;
+
+/**
+ * `Idempotency-Key` header of incoming integration mutations.
+ *
+ * @remarks Required for `PATCH /api/integrations/v1/bookings/:bookingId/status` and `POST /api/integrations/v1/bookings/:bookingId/cancel`; 1–128 characters after trimming. See {@link http://localhost:3002/docs/integrations/incoming-api#idempotency | Incoming API idempotency}.
+ */
+export const idempotencyKeySchema = z.string().trim().min(1).max(128);
+
+/**
+ * `Idempotency-Key` header value.
+ *
+ * @remarks See {@link http://localhost:3002/docs/integrations/incoming-api#idempotency | Incoming API idempotency}.
+ */
+export type IdempotencyKey = z.infer<typeof idempotencyKeySchema>;
+
+/**
  * Request body of `POST /api/businesses/:businessId/api-keys`.
  *
  * @remarks See {@link http://localhost:3002/docs/integrations/incoming-api | Incoming API}.

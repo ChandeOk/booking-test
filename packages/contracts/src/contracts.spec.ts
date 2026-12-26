@@ -14,6 +14,7 @@ import {
   generateBusinessSlugFromName,
   getUncoveredPricingIntervals,
   hallScheduleSchema,
+  idempotencyKeySchema,
   isReservedBusinessSlug,
   myBookingsQuerySchema,
   normalizeBusinessSlug,
@@ -26,6 +27,7 @@ import {
   RESERVED_BUSINESS_SLUGS,
   requestOtpSchema,
   verifyOtpSchema,
+  webhookDeliveriesQuerySchema,
 } from './index.js';
 
 const validUuid = '00000000-0000-4000-8000-000000000001';
@@ -467,5 +469,25 @@ describe('public and client booking contracts', () => {
     expect(myBookingsQuerySchema.safeParse({ filter: 'past' }).success).toBe(true);
     expect(myBookingsQuerySchema.safeParse({ filter: 'cancelled' }).success).toBe(true);
     expect(myBookingsQuerySchema.safeParse({ filter: 'all' }).success).toBe(false);
+  });
+});
+
+describe('integration contract', () => {
+  it('parses optional status and eventType filters of the delivery log', () => {
+    expect(webhookDeliveriesQuerySchema.parse({})).toEqual({});
+    expect(
+      webhookDeliveriesQuerySchema.parse({ status: 'failed', eventType: 'booking.cancelled' }),
+    ).toEqual({ status: 'failed', eventType: 'booking.cancelled' });
+    expect(webhookDeliveriesQuerySchema.safeParse({ status: 'dead' }).success).toBe(false);
+    expect(webhookDeliveriesQuerySchema.safeParse({ eventType: 'booking.deleted' }).success).toBe(
+      false,
+    );
+  });
+
+  it('validates the Idempotency-Key header value', () => {
+    expect(idempotencyKeySchema.parse('  key-1 ')).toBe('key-1');
+    expect(idempotencyKeySchema.safeParse('').success).toBe(false);
+    expect(idempotencyKeySchema.safeParse('   ').success).toBe(false);
+    expect(idempotencyKeySchema.safeParse('x'.repeat(129)).success).toBe(false);
   });
 });

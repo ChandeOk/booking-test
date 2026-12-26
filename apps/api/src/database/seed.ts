@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { DEFAULT_CLOSING_MINUTE, DEFAULT_OPENING_MINUTE } from '@booking/contracts';
 import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -5,6 +6,7 @@ import { Pool } from 'pg';
 import { getEnv } from '../config/env';
 import * as schema from './schema';
 import {
+  apiKeys,
   businesses,
   businessMembers,
   hallSchedules,
@@ -12,6 +14,7 @@ import {
   pricingRules,
   promoCodes,
   users,
+  webhookEndpoints,
 } from './schema';
 
 /**
@@ -34,6 +37,27 @@ export const DEMO_BUSINESS_SLUG = 'demo-studio';
  * @remarks See {@link http://localhost:3002/docs/getting-started#demo-data | Demo data}.
  */
 export const DEMO_PROMO_CODE = 'DEMO10';
+
+/**
+ * URL of the demo webhook endpoint that points to `apps/mock-external` inside the Compose network.
+ *
+ * @remarks The mock-external webhook inbox accepts `POST /webhooks/booking` and verifies the signature with `DEMO_WEBHOOK_SECRET`. See {@link http://localhost:3002/docs/integrations/mock-external#setup | Mock external setup}.
+ */
+export const DEMO_WEBHOOK_URL = 'http://mock-external:3003/webhooks/booking';
+
+/**
+ * Fixed signing secret of the demo webhook endpoint (shown in docs for local demonstration only).
+ *
+ * @remarks In real deployments every endpoint secret is generated randomly and shown once. See {@link http://localhost:3002/docs/integrations/mock-external#setup | Mock external setup}.
+ */
+export const DEMO_WEBHOOK_SECRET = 'whsec_demo_integration_secret_0001';
+
+/**
+ * Fixed plain API key of the demo integration (shown in docs for local demonstration only).
+ *
+ * @remarks Only its prefix and SHA-256 hash are stored in `api_keys`. See {@link http://localhost:3002/docs/integrations/mock-external#setup | Mock external setup}.
+ */
+export const DEMO_API_KEY = 'hb_live_demo_integration_key_0001';
 
 const demoHalls = [
   {
@@ -74,11 +98,14 @@ export interface SeedResult {
   scheduleDays: number;
   pricingRules: number;
   promoCodes: number;
+  webhookEndpoints: number;
+  apiKeys: number;
 }
 
 /**
  * Seeds idempotent demo data: owner user, «Demo Studio» business, three halls with daily 10:00–22:00
- * schedules, fallback pricing rules (1500/1200/900 ₽ per hour) and the `DEMO10` promo code.
+ * schedules, fallback pricing rules (1500/1200/900 ₽ per hour), the `DEMO10` promo code, the demo webhook
+ * endpoint pointing to `apps/mock-external` and the demo integration API key.
  *
  * @param databaseUrl - PostgreSQL connection string; taken from the environment by default.
  * @returns Number of rows inserted per entity.
@@ -101,6 +128,8 @@ export async function runSeed(databaseUrl?: string): Promise<SeedResult> {
         scheduleDays: 0,
         pricingRules: 0,
         promoCodes: 0,
+        webhookEndpoints: 0,
+        apiKeys: 0,
       };
 
       const insertedUsers = await transaction
@@ -223,6 +252,38 @@ export async function runSeed(databaseUrl?: string): Promise<SeedResult> {
         .onConflictDoNothing({ target: [promoCodes.businessId, promoCodes.code] })
         .returning({ id: promoCodes.id });
       seedResult.promoCodes = insertedPromoCodes.length;
+
+      const existingWebhookEndpoints = await transaction
+        .select({ id: webhookEndpoints.id })
+        .from(webhookEndpoints)
+        .where(
+          and(
+            eq(webhookEndpoints.businessId, business.id),
+            eq(webhookEndpoints.url, DEMO_WEBHOOK_URL),
+          ),
+        );
+      if (existingWebhookEndpoints.length === 0) {
+        await transaction.insert(webhookEndpoints).values({
+          businessId: business.id,
+          url: DEMO_WEBHOOK_URL,
+          secret: DEMO_WEBHOOK_SECRET,
+          events: ['booking.created', 'booking.updated', 'booking.cancelled'],
+          isActive: true,
+        });
+        seedResult.webhookEndpoints += 1;
+      }
+
+      const insertedApiKeys = await transaction
+        .insert(apiKeys)
+        .values({
+          businessId: business.id,
+          name: 'Demo external system',
+          keyPrefix: DEMO_API_KEY.slice(0, 12),
+          keyHash: createHash('sha256').update(DEMO_API_KEY).digest('hex'),
+        })
+        .onConflictDoNothing({ target: apiKeys.keyHash })
+        .returning({ id: apiKeys.id });
+      seedResult.apiKeys = insertedApiKeys.length;
 
       return seedResult;
     });

@@ -1,0 +1,159 @@
+---
+title: Mock внешняя система
+description: Приложение apps/mock-external для демонстрации двустороннего обмена — приём webhooks, журнал доставок, отправка входящих событий (этап 9)
+---
+
+`apps/mock-external` — небольшой NestJS-сервис (порт 3003), имитирующий внешнюю систему (CRM).
+Он принимает исходящие webhooks платформы, проверяет подпись, дедуплицирует доставки по
+`X-Webhook-Id`, ведёт журнал и позволяет отправить входящие события (завершение, неявка, отмена)
+во входящий API платформы с `X-Api-Key` и `Idempotency-Key`. Состояние хранится **в памяти
+процесса** (настройки подключения, журнал принятых webhooks, брони, журнал действий) и
+сбрасывается при перезапуске контейнера.
+
+## Запуск [#launch]
+
+Сервис поднимается в `docker compose up --build` вместе с остальными:
+
+| Параметр | Значение |
+| --- | --- |
+| UI | http://localhost:3003 |
+| Приём webhooks | `POST http://localhost:3003/webhooks/booking` (внутри сети Compose — `http://mock-external:3003/webhooks/booking`) |
+| Health-check | `GET /health` → `{ "status": "ok", "service": "mock-external", "timestamp": "…" }` |
+| Внутренний адрес API | `API_BASE_URL=http://api:3000` (в Compose) |
+| Переменные по умолчанию | `WEBHOOK_SECRET` (`whsec_demo_integration_secret_0001`), `DEFAULT_API_KEY` (`hb_live_demo_integration_key_0001`), `DEFAULT_BUSINESS_ID` (пусто) |
+
+Переменные окружения (`apps/mock-external/src/config/env.ts`): `PORT` (3003), `API_BASE_URL`
+(`http://localhost:3000`), `WEBHOOK_SECRET`, `DEFAULT_API_KEY`, `DEFAULT_BUSINESS_ID` — последние
+три предзаполняют форму настроек подключения. В Docker Compose секрет и API-ключ по умолчанию
+совпадают с демо-данными seed (`DEMO_WEBHOOK_SECRET`, `DEMO_API_KEY`, см.
+[Быстрый старт](/docs/getting-started#demo-data)).
+
+## Настройка [#setup]
+
+Готовый сценарий с seed Demo Studio (после `pnpm db:seed` или `node dist/database/run-seed.js` в
+контейнере API):
+
+| Что | Значение |
+| --- | --- |
+| Webhook endpoint в админке | URL `http://mock-external:3003/webhooks/booking`, события `booking.created`, `booking.updated`, `booking.cancelled`, секрет `whsec_demo_integration_secret_0001` (создаётся seed'ом; в реальной настройке секрет генерируется и показывается один раз в админке) |
+| API-ключ | `hb_live_demo_integration_key_0001` — seed создаёт ключ «Demo external system» с префиксом `hb_live_demo` (в БД хранится только SHA-256 хеш) |
+| Mock-external | в Compose уже получает `API_BASE_URL=http://api:3000`, `WEBHOOK_SECRET` и `DEFAULT_API_KEY` из env; UI открывается на http://localhost:3003 |
+
+Если интеграции настраиваются вручную (без seed):
+
+1. В админке `/admin/$businessId/integrations` → вкладка **Webhooks** → «Добавить endpoint» → URL
+   `http://mock-external:3003/webhooks/booking`, отметьте нужные события → «Создать endpoint» →
+   скопируйте показанный один раз секрет `whsec_…` (или создайте свой endpoint и ротируйте секрет).
+2. Там же вкладка **API-ключи** → введите название → «Создать API-ключ» → скопируйте `hb_live_…`.
+3. На http://localhost:3003 в форме «Настройки подключения» укажите URL API платформы
+   (`http://api:3000` для Compose), `X-Api-Key`, ID бизнеса (UUID из адреса админки) и секрет
+   проверки подписи → «Сохранить настройки». Пустой секрет проверки подписи отключает проверку
+   (статус подписи `unverified`). Настройки действуют до перезапуска контейнера.
+
+## Webhook-инбокс и журнал [#ui]
+
+UI — серверно-рендеримая страница на русском (`apps/mock-external/src/ui/mock-home.page.ts`,
+`ui.controller.ts`), формы отправляются обычным POST и возвращают `303 See Other` на `/`:
+
+- **Настройки подключения** — `apiBaseUrl`, `apiKey`, `businessId`, `webhookSecret` (`POST /ui/settings`).
+- **Принятые webhooks** — журнал доставок: время (МСК), тип события, бронь, статус подписи
+  (`подпись верна` / `подпись неверна` / `без проверки`), результат, номер попытки, `Event ID`,
+  payload в `<details>`.
+- **Полученные брони** — карточки броней из принятых событий (имя клиента, статус, интервал,
+  сумма, последнее событие) с действиями.
+- **Исходящие события во внешнюю систему** — журнал запросов в API платформы: время, бронь,
+  действие, `Idempotency-Key`, HTTP-статус, флаг `replayed`, ответ или ошибка.
+- **Очистить журнал** (`POST /ui/reset`) — очищает журнал, брони и последние действия; настройки
+  подключения сохраняются.
+
+Обработка `POST /webhooks/booking` (`MockExternalStore.receiveWebhook`):
+
+1. Подпись проверяется по `X-Webhook-Timestamp` и точному сырому телу (`rawBody: true` в
+   `NestFactory.create`, `verifyMockWebhookSignature` — тот же алгоритм
+   `sha256=<hex HMAC_SHA256(secret, timestamp + "." + rawBody)>`, что у платформы,
+   [подпись](/docs/integrations/outgoing-webhooks#signature)). При настроенном секрете отсутствие
+   или несовпадение подписи даёт статус `invalid`; при пустом секрете — `unverified`.
+2. **Дедупликация по `X-Webhook-Id`:** если событие с таким id уже было принято (`received`), новая
+   доставка получает результат `duplicate`, не обрабатывается и не меняет список броней; счётчик
+   попыток (`attempt`) для этого id увеличивается (1, 2, …), каждая доставка остаётся строкой
+   журнала.
+3. Доставка с невалидной подписью записывается в журнал как `invalid_signature`, событие не
+   обрабатывается; последующая валидная доставка с тем же `X-Webhook-Id` может быть принята.
+4. Валидная (или `unverified`) первая доставка получает результат `received` и обновляет/создаёт
+   карточку брони.
+
+Ответ `POST /webhooks/booking` — `200 OK` `{ status: 'received' | 'duplicate' | 'invalid_signature',
+eventId, signatureStatus, attempt }`.
+
+## Пошаговый сценарий обмена [#scenario]
+
+1. `docker compose up --build`; при необходимости один раз выполнить seed
+   (`docker compose exec api node dist/database/run-seed.js`) — появится демо-endpoint и демо-ключ.
+2. Откройте админку → бизнес Demo Studio → **Календарь**, создайте бронь (например, на свободный
+   слот). Воркер API в течение ~2 секунд отправит `booking.created` на
+   `http://mock-external:3003/webhooks/booking` с заголовками `X-Webhook-Id`,
+   `X-Webhook-Timestamp`, `X-Webhook-Signature`.
+3. На http://localhost:3003 в «Принятые webhooks» появится строка «принято» с зелёным бейджем
+   «подпись верна», в «Полученных бронях» — карточка брони.
+4. В админке `/admin/$businessId/integrations` → «Журнал доставок»: доставка со статусом
+   «Доставлено», попытка 1, HTTP 200; кнопка «Payload» показывает конверт события.
+5. Перенесите или отмените бронь в админке (или отмените её из личного кабинета клиента) —
+   появятся доставки `booking.updated` / `booking.cancelled`, а в mock-external обновится статус
+   брони.
+6. На карточке брони в mock-external нажмите **«Завершить (completed)»** (или «Неявка (no_show)»,
+   или «Отменить из внешней системы» с причиной). Сервис отправит
+   `PATCH /api/integrations/v1/bookings/:id/status` (или `POST .../cancel`) с `X-Api-Key` и новым
+   `Idempotency-Key`; в блоке «Последний ответ API» и в журнале появится `HTTP 200`,
+   `changed: true`, а статус брони станет `completed`/`cancelled`.
+7. **«Повторить с тем же ключом»** — тот же запрос с тем же `Idempotency-Key`: API вернёт
+   сохранённый ответ с заголовком `Idempotency-Replayed: true` (в журнале бейдж `replayed`, бронь и
+   `version` не меняются, новых событий нет). **«Отправить с новым ключом»** — тот же запрос с новым
+   ключом: для уже достигнутого целевого статуса API ответит `200` с `changed: false` без нового
+   изменения (а для недопустимого перехода, например `completed → no_show`, — `409
+   INVALID_STATUS_TRANSITION`).
+8. Изменения из внешней системы тоже публикуются в webhooks: после шага 6 воркер доставит
+   `booking.updated` (при смене статуса) или `booking.cancelled` (при отмене), и mock-external
+   получит собственное событие обратно (дедупликация выполняется по `X-Webhook-Id`).
+
+```mermaid
+sequenceDiagram
+    participant Admin as Админка / клиент
+    participant API as API платформы (outbox + worker)
+    participant Mock as mock-external
+    Admin->>API: POST/PATCH/cancel брони
+    API->>API: бронь + booking_events + webhook_deliveries (одна транзакция)
+    API->>Mock: POST /webhooks/booking (HMAC-SHA256, X-Webhook-Id)
+    Mock->>Mock: проверка подписи, дедупликация, журнал
+    Mock-->>API: 200 { status: "received" }
+    Mock->>API: PATCH /integrations/v1/bookings/:id/status (X-Api-Key, Idempotency-Key)
+    API->>API: booking_events (external) + outbox booking.updated
+    API-->>Mock: 200 { booking, changed: true }
+    API->>Mock: POST /webhooks/booking (booking.updated)
+    Mock->>API: повтор того же запроса с тем же Idempotency-Key
+    API-->>Mock: 200 (Idempotency-Replayed: true), без новых событий
+```
+
+## API mock-external [#api]
+
+| Метод и путь | Назначение |
+| --- | --- |
+| `GET /` | HTML-страница: настройки подключения, журнал webhooks, полученные брони, журнал исходящих действий |
+| `POST /webhooks/booking` | приём webhook-события платформы; проверка подписи, дедупликация по `X-Webhook-Id`, журнал; ответ `200 { status, eventId, signatureStatus, attempt }` |
+| `POST /ui/settings` | сохранить настройки подключения в памяти (`apiBaseUrl`, `apiKey`, `businessId`, `webhookSecret`) → `303 /` |
+| `POST /ui/bookings/:bookingId/action` | отправить новое действие (`action = completed \| no_show \| cancel`, необязательный `reason`) с новым `Idempotency-Key` → `303 /` |
+| `POST /ui/bookings/:bookingId/replay` | повторить последнее действие брони: `mode = same` (тот же ключ и тело) или `mode = new` (новый ключ) → `303 /` |
+| `POST /ui/reset` | очистить журнал и полученные брони (настройки сохраняются) → `303 /` |
+| `GET /health` | liveness-проверка |
+
+## Тесты [#tests]
+
+- `apps/mock-external/src/config/env.spec.ts` — значения по умолчанию и явные `WEBHOOK_SECRET`,
+  `DEFAULT_BUSINESS_ID`, `DEFAULT_API_KEY`;
+- `apps/mock-external/src/webhooks/webhook-signature.spec.ts` — детерминированный вектор HMAC и
+  отклонение неверных подписей;
+- `apps/mock-external/src/store/mock-external.store.spec.ts` — приём подписанного события,
+  дедупликация по `X-Webhook-Id` (`duplicate`, рост `attempt`), невалидная подпись в журнале без
+  обработки, `unverified` без секрета, очистка журнала с сохранением настроек;
+- `apps/mock-external/src/integrations/incoming-client.service.spec.ts` — запросы `PATCH .../status`
+  и `POST .../cancel`, заголовки `X-Api-Key` и `Idempotency-Key`, разбор ответа и
+  `Idempotency-Replayed`, ошибки API/сеть/отсутствие ключа.

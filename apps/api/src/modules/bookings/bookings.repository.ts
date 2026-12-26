@@ -13,6 +13,8 @@ import {
   promoCodes,
   promoRedemptions,
 } from '../../database/schema';
+import { enqueueBookingWebhookDeliveries } from '../integrations/webhook-outbox';
+import { mapBookingRow } from './booking.mapper';
 
 /**
  * Input of {@link BookingsRepository.createWithEvent}.
@@ -388,6 +390,13 @@ export class BookingsRepository {
           payload: eventInput.payload,
         });
 
+        await enqueueBookingWebhookDeliveries(transaction, {
+          businessId: bookingInput.businessId,
+          eventType: 'booking.created',
+          booking: mapBookingRow(createdBooking),
+          occurredAt: createdBooking.createdAt,
+        });
+
         return createdBooking;
       });
     } catch (error) {
@@ -456,6 +465,13 @@ export class BookingsRepository {
           actorType: eventInput.actorType,
           actorUserId: eventInput.actorUserId,
           payload: eventInput.payload,
+        });
+
+        await enqueueBookingWebhookDeliveries(transaction, {
+          businessId,
+          eventType: 'booking.updated',
+          booking: mapBookingRow(updatedBooking),
+          occurredAt: updatedBooking.updatedAt,
         });
 
         return updatedBooking;
@@ -533,6 +549,13 @@ export class BookingsRepository {
         actorType: eventInput.actorType,
         actorUserId: eventInput.actorUserId,
         payload: eventInput.payload,
+      });
+
+      await enqueueBookingWebhookDeliveries(transaction, {
+        businessId,
+        eventType: 'booking.cancelled',
+        booking: mapBookingRow(updatedBooking),
+        occurredAt: cancelledAt,
       });
 
       return updatedBooking;

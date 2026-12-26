@@ -122,9 +122,10 @@ export function calculateBookingPrice(bookingInterval, pricingRules) {
 | `apps/api/src/common/tenant/*`, `apps/api/src/modules/businesses/*` | `/docs/architecture/multi-tenancy#tenant-scope` |
 | `apps/api/src/common/time/*` | `/docs/adr/002-time-handling` |
 | `apps/api/src/modules/promo-codes/*`, `packages/contracts/src/promo.ts`, `apps/web/src/features/promo-codes/*`, `apps/web/src/routes/admin/$businessId/promo-codes.tsx` | `/docs/features/promo-codes` (`#model`, `#discount-types`, `#eligibility`, `#booking`, `#limits`, `#reschedule`, `#release`, `#api`, `#errors`, `#frontend`) |
+| `apps/api/src/modules/integrations/*`, `packages/contracts/src/integration.ts`, `apps/web/src/features/integrations/*`, `apps/web/src/routes/admin/$businessId/integrations.tsx` | `/docs/integrations/outgoing-webhooks` (`#events`, `#payload`, `#outbox`, `#signature`, `#retries`, `#dead-letter`, `#api`, `#errors`, `#frontend`) |
+| `apps/mock-external/**` (webhooks, store, UI, incoming client) | `/docs/integrations/mock-external` (`#launch`, `#setup`, `#ui`, `#scenario`, `#api`), `/docs/integrations/incoming-api` (`#auth`, `#endpoints`, `#transitions`, `#idempotency`, `#api`, `#errors`) |
 | `apps/api/src/modules/auth/*`, `apps/web/src/features/auth/*`, `apps/web/src/routes/login.tsx` | `/docs/features/auth` (`#flow`, `#limits`, `#session`, `#guards`, `#public-routes`, `#frontend`) |
 | `packages/contracts/src/*` | `/docs/api-reference#contracts` (таблица контрактов), `/docs/architecture/domain-model` |
-| `apps/mock-external/**` | `/docs/getting-started#mock-external` |
 | `apps/web/src/components/ui/**` | `/docs/contributing#tailwind-and-ui-sdk` |
 | `apps/web/src/lib/*`, `apps/web/src/router.tsx`, маршруты | `/docs/contributing#frontend-conventions` |
 

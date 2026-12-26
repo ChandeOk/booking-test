@@ -437,3 +437,59 @@
   «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
   `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-8): promo codes and discounts`
   (`c4f41ce`).
+
+### 15. Ответы на вопросы по этапу 9 и его реализация (26.12.2026, 11:33–11:56 UTC)
+
+- **Правка пользователя:** «Задавай вопросы и переходи к след фазе». Ответы на вопросы (все предложенные
+  варианты приняты):
+  - **`DELETE /api/businesses/:businessId/webhook-endpoints/:endpointId` — мягкая деактивация**
+    (`is_active = false`, идемпотентно): endpoint и журнал доставок сохраняются, вернуть можно через
+    `PATCH { isActive: true }`; pending-доставки деактивированного endpoint'а помечаются `failed`
+    воркером;
+  - **права:** webhook-endpoints, журналом доставок и API-ключами управляют и `owner`, и `admin`;
+  - **событие при внешней смене статуса:** `PATCH /api/integrations/v1/bookings/:bookingId/status`
+    (`completed`/`no_show`) публикует `booking.updated` в outbox; внешняя отмена —
+    `booking.cancelled`;
+  - **ручной retry доставки:** только для `failed`; `status = pending`, `attempts = 0`,
+    `next_attempt_at = now()` (новый цикл до 6 попыток); для `delivered`/`pending` → `409 CONFLICT`;
+  - **seed Demo Studio:** добавлены демо webhook-endpoint `http://mock-external:3003/webhooks/booking`
+    (все 3 события, фиксированный секрет `whsec_demo_integration_secret_0001`) и демо API-ключ
+    `hb_live_demo_integration_key_0001` (в БД только SHA-256 хеш);
+  - **невалидная подпись в mock-external:** доставка попадает в журнал со статусом `invalid` и не
+    обрабатывается (ответ 200), а не отклоняется 401;
+  - **хранилище mock-external:** in-memory (настройки, журнал, брони и действия сбрасываются при
+    рестарте контейнера).
+- **Что сделано:**
+  - контракты: `webhookDeliveriesQuerySchema`, `idempotencyKeySchema` (+2 теста контрактов);
+  - env: `WEBHOOK_WORKER_ENABLED/INTERVAL_MS/TIMEOUT_MS/BATCH_SIZE`, `.env.example`, compose-env для
+    mock-external (`WEBHOOK_SECRET`, `DEFAULT_API_KEY`);
+  - backend: модуль `integrations` (домен подписи/ретраев/конвертов/правил входящего API/секретов,
+    `webhook-outbox.ts`, репозитории endpoint'ов, доставок, API-ключей и входящих мутаций, сервисы и
+    контроллеры админского API и входящего API, `ApiKeyGuard`, `WebhookDeliverySender`,
+    `WebhookDeliveryWorker`, `IntegrationsModule`); outbox-запись в `BookingsRepository`
+    (`created`/`updated`/`cancelled`) и в `IncomingIntegrationsRepository`; `mapBookingRow` вынесен в
+    `bookings/booking.mapper.ts`; seed с демо-endpoint'ом и демо-ключом;
+  - mock-external: `POST /webhooks/booking` (rawBody, HMAC-подпись, дедупликация по `X-Webhook-Id`,
+    `valid`/`invalid`/`unverified`, журнал и попытки), in-memory store, `IncomingClientService`
+    (`X-Api-Key`, `Idempotency-Key`, разбор `Idempotency-Replayed`), серверный русский UI с
+    настройками подключения, журналом, карточками броней, действиями «Завершить (completed)»,
+    «Неявка (no_show)», «Отменить из внешней системы», кнопками повтора с тем же/новым ключом и
+    журналом ответов API;
+  - web: `/admin/$businessId/integrations` (Tabs «Webhooks»/«API-ключи», CRUD endpoint'ов с
+    одноразовым секретом и ротацией, фильтры и таблица доставок, диалог payload, повтор failed,
+    создание/отзыв API-ключей с одноразовым секретом, подсказка про mock-external), пункт навигации
+    «Интеграции», футер «Этап 9 из 11»;
+  - тесты: 17 новых API (domain + HTTP-спеки), +2 contracts, +11 mock-external (итого 220 API + 36
+    contracts + 14 mock = 270);
+  - документация: полные `integrations/outgoing-webhooks`, `integrations/incoming-api`,
+    `integrations/mock-external`, `integrations/index`, ADR-003 `adr/003-transactional-outbox`,
+    обновления `api-reference`, `getting-started`, `index`, `features/index`, `contributing`,
+    `architecture/overview`, `AGENTS.md`;
+  - проверки: lint/typecheck/test/build, Docker Compose (curl + SQL: доставка воркером, ретраи,
+    dead letter, ручной retry, входящий API, replay/conflict/noop, отмена, мок-UI и инбокс), headless
+    Chrome + CDP (страница интеграций, диалоги секретов и payload, фильтры, retry, API-ключи,
+    mock-external UI с действиями и повторами).
+- **Где отражено:** `ROADMAP.md` (этап 9 отмечен завершённым, добавлено уточнение этапа 9 в
+  «Принятые решения»), `packages/contracts`, `apps/api`, `apps/mock-external`, `apps/web`, `apps/docs`,
+  `AGENTS.md`, `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-9): integrations, webhooks and mock external`
+  (`<stage-9-commit>`).

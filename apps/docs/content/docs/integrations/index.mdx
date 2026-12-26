@@ -3,14 +3,25 @@ title: Обзор интеграций
 description: Двусторонний обмен с внешней системой через API и webhooks (этап 9)
 ---
 
-Интеграции реализуются в **этапе 9**:
+Этап 9 закрывает требование 3.5 (`DESC.md`): двустороннее взаимодействие платформы с внешней
+системой через API и webhooks. Все три части реализованы и связаны между собой:
 
-- исходящие webhooks `booking.created`, `booking.updated`, `booking.cancelled` через транзакционный
-  outbox, подпись HMAC-SHA256, ретраи с экспоненциальной задержкой и журнал доставок;
-- входящий API со сменой статуса и отменой бронирования, аутентификацией по API-ключу и
-  идемпотентностью по `Idempotency-Key`;
-- приложение `apps/mock-external` как имитация внешней системы (приём webhooks, журнал, отправка
-  входящих событий).
+- [Исходящие webhooks](/docs/integrations/outgoing-webhooks) — события `booking.created`,
+  `booking.updated`, `booking.cancelled` через транзакционный outbox, подпись HMAC-SHA256
+  (`X-Webhook-Id`, `X-Webhook-Timestamp`, `X-Webhook-Signature`), воркер доставки с ретраями
+  5 с → 30 с → 2 мин → 10 мин → 30 мин и dead letter после 6 попыток, журнал доставок с фильтрами и
+  ручной переотправкой, админский API `/api/businesses/:businessId/webhook-endpoints` и
+  `/webhook-deliveries`. Архитектурное решение — [ADR-003](/docs/adr/003-transactional-outbox);
+- [Входящий API для внешних систем](/docs/integrations/incoming-api) — смена статуса
+  (`confirmed → completed | no_show`) и отмена брони внешней системой, аутентификация по
+  `X-Api-Key` (хеш ключа в БД), обязательный `Idempotency-Key` (replay сохранённого ответа,
+  `409 IDEMPOTENCY_KEY_REUSED` при другом запросе, `changed: false` при уже достигнутом статусе),
+  матрица переходов и `booking_events` с `actor_type = external`;
+- [Mock внешняя система](/docs/integrations/mock-external) — `apps/mock-external` (порт 3003):
+  приём webhooks с проверкой подписи и дедупликацией по `X-Webhook-Id`, журнал доставок,
+  UI с настройками подключения и действиями «Завершить», «Неявка», «Отменить», кнопками повтора с
+  тем же и новым `Idempotency-Key` и готовый сценарий на демо-данных seed.
 
-Каркас `apps/mock-external` уже поднимается в Docker Compose на порту 3003 — см.
+Быстрый старт и демо-данные (URL `http://mock-external:3003/webhooks/booking`, фиксированный секрет
+`whsec_demo_integration_secret_0001` и демо-ключ `hb_live_demo_integration_key_0001`) — на странице
 [Быстрый старт](/docs/getting-started#mock-external).

@@ -5,6 +5,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { BookingsModule } from './modules/bookings/bookings.module';
 import { BusinessesModule } from './modules/businesses/businesses.module';
 import { HallsModule } from './modules/halls/halls.module';
+import { IntegrationsModule } from './modules/integrations/integrations.module';
 import { PricingModule } from './modules/pricing/pricing.module';
 import { PromoCodesModule } from './modules/promo-codes/promo-codes.module';
 
@@ -23,6 +24,7 @@ import { PromoCodesModule } from './modules/promo-codes/promo-codes.module';
     PromoCodesModule,
     PricingModule,
     BookingsModule,
+    IntegrationsModule,
   ],
 })
 export class AppModule {}

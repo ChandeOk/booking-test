@@ -63,4 +63,29 @@ describe('parseEnv', () => {
       false,
     );
   });
+
+  it('parses webhook worker settings with safe defaults', () => {
+    const defaultEnv = parseEnv({ DATABASE_URL: localDatabaseUrl });
+    expect(defaultEnv.WEBHOOK_WORKER_ENABLED).toBeUndefined();
+    expect(defaultEnv.WEBHOOK_WORKER_INTERVAL_MS).toBe(2_000);
+    expect(defaultEnv.WEBHOOK_DELIVERY_TIMEOUT_MS).toBe(5_000);
+    expect(defaultEnv.WEBHOOK_DELIVERY_BATCH_SIZE).toBe(10);
+    const explicitEnv = parseEnv({
+      DATABASE_URL: localDatabaseUrl,
+      WEBHOOK_WORKER_ENABLED: 'false',
+      WEBHOOK_WORKER_INTERVAL_MS: '500',
+      WEBHOOK_DELIVERY_TIMEOUT_MS: '1500',
+      WEBHOOK_DELIVERY_BATCH_SIZE: '5',
+    });
+    expect(explicitEnv.WEBHOOK_WORKER_ENABLED).toBe(false);
+    expect(explicitEnv.WEBHOOK_WORKER_INTERVAL_MS).toBe(500);
+    expect(explicitEnv.WEBHOOK_DELIVERY_TIMEOUT_MS).toBe(1500);
+    expect(explicitEnv.WEBHOOK_DELIVERY_BATCH_SIZE).toBe(5);
+    expect(() =>
+      parseEnv({ DATABASE_URL: localDatabaseUrl, WEBHOOK_DELIVERY_BATCH_SIZE: '0' }),
+    ).toThrow();
+    expect(() =>
+      parseEnv({ DATABASE_URL: localDatabaseUrl, WEBHOOK_WORKER_ENABLED: 'yes' }),
+    ).toThrow();
+  });
 });

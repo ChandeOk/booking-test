@@ -23,6 +23,16 @@ export interface TenantScope {
 }
 
 /**
+ * Business context resolved from an `X-Api-Key` header by `ApiKeyGuard` (stage 9).
+ *
+ * @remarks Stored on the request as `request.integrationActor`; incoming API lookups and mutations are scoped to `businessId`. See {@link http://localhost:3002/docs/integrations/incoming-api#auth | Incoming API authentication}.
+ */
+export interface IntegrationActor {
+  readonly businessId: string;
+  readonly apiKeyId: string;
+}
+
+/**
  * Ensures that a loaded entity belongs to the current tenant scope.
  *
  * @param scopeBusinessId - Business id from the resolved tenant scope.

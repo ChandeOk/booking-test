@@ -81,6 +81,9 @@ services:
       NODE_ENV: production
       PORT: 3003
       API_BASE_URL: http://api:3000
+      # Демо-значения seed: секрет подписи и API-ключ демо-интеграции (меняются на реальные в админке)
+      WEBHOOK_SECRET: ${DEMO_WEBHOOK_SECRET:-whsec_demo_integration_secret_0001}
+      DEFAULT_API_KEY: ${DEMO_API_KEY:-hb_live_demo_integration_key_0001}
     ports:
       - "${MOCK_EXTERNAL_PORT:-3003}:3003"
     depends_on:

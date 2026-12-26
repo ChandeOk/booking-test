@@ -25,6 +25,13 @@ export const envSchema = z.object({
     .enum(['true', 'false'])
     .transform((flagValue) => flagValue === 'true')
     .optional(),
+  WEBHOOK_WORKER_ENABLED: z
+    .enum(['true', 'false'])
+    .transform((flagValue) => flagValue === 'true')
+    .optional(),
+  WEBHOOK_WORKER_INTERVAL_MS: z.coerce.number().int().min(100).max(3_600_000).default(2_000),
+  WEBHOOK_DELIVERY_TIMEOUT_MS: z.coerce.number().int().min(100).max(120_000).default(5_000),
+  WEBHOOK_DELIVERY_BATCH_SIZE: z.coerce.number().int().min(1).max(100).default(10),
 });
 
 /**

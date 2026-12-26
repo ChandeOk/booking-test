@@ -5,12 +5,13 @@ import { AppModule } from './app.module';
 import { getMockEnv } from './config/env';
 
 /**
- * Bootstraps the mock external system on port 3003 by default.
+ * Bootstraps the mock external system on port 3003 by default; `rawBody: true` keeps the exact request body for
+ * `X-Webhook-Signature` verification.
  *
- * @remarks See {@link http://localhost:3002/docs/getting-started#mock-external | Mock external system}.
+ * @remarks See {@link http://localhost:3002/docs/integrations/mock-external | Mock external system}.
  */
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { rawBody: true });
   const mockEnv = getMockEnv();
 
   app.enableShutdownHooks();

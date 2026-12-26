@@ -621,3 +621,129 @@ repo-скоупинг (реальные guard'ы — в этапе 3); `z.object
 | Валидационные ошибки полей не отображались в формах (`FieldError` без `match`)                           | UI SDK `FieldError` показывает текст только при `match` или нативной ошибке поля                                                | обёртка `FieldError` по умолчанию передаёт `match={true}` — заработали сообщения во всех формах, включая промокоды                      |
 | В CDP-сценарии не находилась скидка в диалоге переноса и не подтверждалась публичная бронь               | в `innerText` суммы разделены `\u00A0`; у авторизованного клиента без имени в профиле шаг подтверждения требует имя             | в проверке нормализованы пробелы; в сценарий добавлено заполнение имени клиента                                                         |
 | В compose-сценарии админские URL открывались по slug `demo-studio` и редиректили на `/admin`             | параметр маршрута `$businessId` — UUID бизнеса, а не slug                                                                       | в сценарии используется UUID бизнеса из `/api/auth/me`                                                                                  |
+
+### Этап 9 «Интеграции: исходящие webhooks, входящие события, mock-сервис (3.5)» — завершён 26.12.2026
+
+Согласованные с пользователем решения (запись №15 в `REVS.md`):
+
+- `DELETE /api/businesses/:businessId/webhook-endpoints/:endpointId` — мягкая деактивация
+  (`is_active = false`, идемпотентно; endpoint и журнал доставок сохраняются; pending-доставки
+  деактивированного endpoint'а помечаются `failed` воркером);
+- webhook-endpoints, журналом доставок и API-ключами управляют и `owner`, и `admin`;
+- внешняя смена статуса `confirmed → completed/no_show` (`PATCH /api/integrations/v1/bookings/:id/status`)
+  публикует `booking.updated`, внешняя отмена — `booking.cancelled`;
+- ручной retry `failed`-доставки сбрасывает `attempts = 0` и `next_attempt_at = now()` (новый цикл
+  до 6 попыток); для `pending`/`delivered` — `409 CONFLICT`;
+- seed Demo Studio создаёт демо webhook-endpoint `http://mock-external:3003/webhooks/booking` (все 3
+  события, фиксированный секрет `whsec_demo_integration_secret_0001`) и демо API-ключ
+  `hb_live_demo_integration_key_0001` (хранится только SHA-256 хеш);
+- mock-external при невалидной подписи сохраняет доставку в журнал со статусом `invalid` и не
+  обрабатывает; состояние mock-external хранится в памяти процесса.
+
+Что делегировано ИИ:
+
+- контракты: `webhookDeliveriesQuerySchema` (фильтры журнала доставок), `idempotencyKeySchema`
+  (`packages/contracts/src/integration.ts`) + тесты контрактов (36);
+- env: `WEBHOOK_WORKER_ENABLED`, `WEBHOOK_WORKER_INTERVAL_MS` (2000), `WEBHOOK_DELIVERY_TIMEOUT_MS`
+  (5000), `WEBHOOK_DELIVERY_BATCH_SIZE` (10) в `apps/api/src/config/env.ts` и `.env.example`;
+- API: новый модуль `apps/api/src/modules/integrations/`:
+  - домен: `webhook-signature.ts` (`createWebhookSignature`, `verifyWebhookSignature`,
+    `formatWebhookTimestamp`, `buildWebhookDeliveryHeaders`, заголовки `X-Webhook-Id`/`Timestamp`/
+    `Signature`), `webhook-retry.ts` (`WEBHOOK_MAX_ATTEMPTS = 6`, `WEBHOOK_RETRY_DELAYS_MS`
+    5 с → 30 с → 2 мин → 10 мин → 30 мин, `getWebhookRetryDelayMs`, `calculateNextAttemptAt`),
+    `webhook-events.ts` (`buildBookingWebhookEvent`, `serializeWebhookEvent`), `incoming-rules.ts`
+    (`decideIncomingBookingMutation` — матрица переходов, `buildIncomingRequestHash` — стабильный
+    SHA-256 метода/пути/тела, `decideIdempotencyReplay`), `secrets.ts` (генерация `whsec_…`,
+    `hb_live_…`, префикс и SHA-256 хеш ключа);
+  - outbox: `webhook-outbox.ts` — `enqueueBookingWebhookDeliveries` в транзакции брони (по строке
+    на активный подписанный endpoint, собственный `event_id` = id конверта); вызовы добавлены в
+    `BookingsRepository.createWithEvent`/`rescheduleWithEvent`/`cancelWithEvent`; маппер
+    `mapBookingRow` вынесен в `bookings/booking.mapper.ts`;
+  - репозитории: `WebhookEndpointsRepository`, `WebhookDeliveriesRepository` (`FOR UPDATE SKIP
+    LOCKED` + аренда в `claimDueDeliveries`, `markDelivered`, `recordDeliveryAttemptFailure`,
+    `resetFailedForRetry`, фильтры журнала), `ApiKeysRepository` (поиск по `key_hash`, отзыв,
+    `last_used_at`), `IncomingIntegrationsRepository` (`applyMutation`: блокировка брони
+    `FOR UPDATE`, идемпотентность, переход статуса, `booking_events` с `actor_type: external`,
+    освобождение промокода при отмене, outbox, гонка уникального индекса идемпотентности);
+  - сервисы/контроллеры: `WebhookEndpointsService`/`Controller` (GET/POST/PATCH/DELETE +
+    `POST :endpointId/rotate-secret`), `WebhookDeliveriesService`/`Controller` (GET с фильтрами,
+    `POST :deliveryId/retry`), `ApiKeysService`/`Controller` (GET/POST/DELETE — отзыв),
+    `IncomingIntegrationsService`/`Controller` (`@Public()` + `ApiKeyGuard`, `@CurrentIntegration()`,
+    `Idempotency-Replayed: true` на replay), `ApiKeyGuard`; `IntegrationsModule` импортирует
+    `BusinessesModule`, зарегистрирован в `AppModule`;
+  - воркер: `WebhookDeliverySender` (fetch + `AbortSignal.timeout`, классификация таймаута/сетевой
+    ошибки/HTTP-статуса) и `WebhookDeliveryWorker` (`onModuleInit`/`onModuleDestroy`, интервал,
+    `isRunning`, аренда, подпись, delivered/pending/failed, dead letter, логирование);
+  - seed: `DEMO_WEBHOOK_URL`, `DEMO_WEBHOOK_SECRET`, `DEMO_API_KEY`, вставка демо-endpoint'а и
+    демо-ключа (идемпотентно; `SeedResult.webhookEndpoints`/`apiKeys`);
+- тесты API: `integrations/domain/webhook-signature.spec.ts` (4), `webhook-retry.spec.ts` (3),
+  `webhook-events.spec.ts` (2), `incoming-rules.spec.ts` (4), `integrations.controller.spec.ts` (5),
+  `incoming.controller.spec.ts` (4); всего 220 API + 36 contracts + 14 mock = 270;
+- mock-external: `config/env.ts` (`WEBHOOK_SECRET`, `DEFAULT_BUSINESS_ID`, `DEFAULT_API_KEY`),
+  `webhooks/webhook-signature.ts`, `webhooks/webhooks.controller.ts` (`POST /webhooks/booking`,
+  `rawBody: true`), `store/mock-external.store.ts` (настройки, инбокс, дедупликация по
+  `X-Webhook-Id`, статусы подписи `valid`/`invalid`/`unverified`, брони, журнал действий),
+  `integrations/incoming-client.service.ts` (`PATCH .../status`, `POST .../cancel`, `X-Api-Key`,
+  `Idempotency-Key`, разбор `Idempotency-Replayed`), `ui/mock-home.page.ts` и `ui/ui.controller.ts`
+  (русский серверный UI: настройки, журнал webhooks, карточки броней с действиями «Завершить
+  (completed)», «Неявка (no_show)», «Отменить из внешней системы», кнопки «Повторить с тем же
+  ключом» / «Отправить с новым ключом», журнал ответов API, сброс журнала; `@Redirect('/', 303)`),
+  `docker-compose.yml` (демо-секрет и демо-ключ для mock-external); тесты mock-external (14);
+- web: `features/integrations/` (`queries.ts`, `integration-error-messages.ts`,
+  `integration-format.ts`, `webhook-endpoint-form-dialog.tsx`, `secret-reveal-dialog.tsx`,
+  `integrations-page.tsx`), маршрут `routes/admin/$businessId/integrations.tsx`, пункт навигации
+  «Интеграции», футер «Этап 9 из 11 · онлайн-бронирование, промокоды и интеграции»; вкладки UI SDK
+  `Tabs`, таблица доставок с фильтрами Select, диалог payload, диалог одноразового секрета с
+  `CopyButton`, тосты, фоновое обновление журнала 10 с;
+- документация: полные `integrations/outgoing-webhooks` (`#events`, `#payload`, `#outbox`,
+  `#signature`, `#retries`, `#dead-letter`, `#api`, `#errors`, `#frontend`, `#tests`),
+  `integrations/incoming-api` (`#auth`, `#endpoints`, `#transitions`, `#idempotency`, `#api`,
+  `#errors`, `#examples`, `#tests`), новая `integrations/mock-external` (`#launch`, `#setup`,
+  `#ui`, `#scenario`, `#api`, `#tests`), `integrations/index`, `adr/003-transactional-outbox` и
+  `adr/meta.json`, `api-reference` (`#integrations`, `#incoming-api`), `getting-started`,
+  `index`, `features/index`, `contributing`, `architecture/overview`, `AGENTS.md`, `ROADMAP.md`.
+
+Что проверялось:
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` — зелёные;
+- Docker Compose (пересобраны `api`, `mock-external`, `web`; в API запущен воркер с интервалом 2 с;
+  выполнен seed): curl-сценарий — список endpoint'ов без секрета; создание брони → доставка
+  `booking.created` со статусом `delivered`, `attempts: 1`, HTTP 200 за ~2 с; перенос и отмена →
+  `booking.updated`/`booking.cancelled` доставлены; mock-external показывает бронь, «подпись верна»,
+  «принято»; API-ключи (создание с одноразовым секретом, список без секрета/хеша, отзыв);
+  входящий API: `401 INVALID_API_KEY` без/с неверным/отозванным ключом, `400 IDEMPOTENCY_KEY_REQUIRED`,
+  `PATCH status completed` (200, `changed: true`, `version: 2`, `booking_events.status_changed` с
+  `actor_type: external`, outbox `booking.updated` доставлен), replay с `Idempotency-Replayed: true`
+  и тем же телом, `409 IDEMPOTENCY_KEY_REUSED` при другом теле, `changed: false` с новым ключом,
+  `409 INVALID_STATUS_TRANSITION` для `completed → no_show` и отмены завершённой брони;
+  `POST cancel` освобождает слот, пишет `cancelled` с `cancelledBy: external`, доставляет
+  `booking.cancelled`, повтор с новым ключом — `changed: false`; чужая/некорректная бронь → `404`;
+  демо-ключ из seed работает, `last_used_at` обновляется; мёртвый endpoint (`http://api:3000/api/health`)
+  — первая ошибка `HTTP 404` с `next_attempt_at − updated_at = 5 с`, после 6-й попытки `failed`
+  (dead letter), ручной retry → `pending`/`attempts: 0`, после исправления URL — `delivered` за
+  одну попытку; фильтры журнала; mock-external: действие `completed` из UI (`303`, `HTTP 200`),
+  «Повторить с тем же ключом» (`Idempotency-Replayed: true`), «Отправить с новым ключом»
+  (`changed: false`), прямой POST с валидной подписью → `received`, повтор → `duplicate`,
+  невалидная подпись → `invalid_signature` (в журнале «дубликат (duplicate)» и «подпись неверна»);
+  seed-состояние восстановлено (0 броней/доставок/идемпотентностей, демо-endpoint и демо-ключ
+  на месте, `DEMO10` 0/100);
+- headless Chrome (CDP): `/admin/$businessId/integrations` — пункт «Интеграции», подсказка про
+  mock-external, демо-endpoint без секрета; создание endpoint'а с диалогом одноразового секрета,
+  редактирование URL, ротация секрета, деактивация/активация; создание брони → строка
+  `booking.created` со статусом «Доставлено» (HTTP 200), диалог «Доставка webhook» с payload;
+  фильтр «Доставлено»/«Ошибка (dead letter)»; SQL-перевод доставки в `failed` → кнопка «Повторить»
+  → тост «Доставка поставлена в очередь» → повторная доставка «Доставлено»; вкладка «API-ключи» —
+  создание ключа с одноразовым секретом, отзыв; mock-external UI — карточка брони, «Завершить
+  (completed)» → статус `completed` и HTTP 200 в журнале, «Повторить с тем же ключом» →
+  `Idempotency-Replayed: true`, «Отправить с новым ключом» → `changed: false`; в собранной
+  документации найдены все якоря новых страниц и ADR.
+
+Проблемы, найденные и исправленные в ходе работы:
+
+| Проблема                                                                                                                             | Причина                                            | Исправление                                                                 |
+| ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- | --------------------------------------------------------------------------- |
+| `let endpointsContent; ...` в `integrations-page.tsx`                                                                                | неявный `any` для JSX-переменных                   | добавлены аннотации `ReactNode`                                             |
+| Вложенный тернарник в ячейке «Попытки» таблицы доставок                                                                              | запрет `style/noNestedTernary`                     | вынесена функция `formatDeliveryAttempts`                                   |
+| `parsedUrl.data` у `z.url()` имел тип `string \| undefined`                                                                          | особенность типов Zod 4 для `z.url()`              | в `onSubmit` передаётся провалидированный `trimmedUrl`                      |
+| Скрипты curl/CDP: URL админки по slug, фильтр `failed` после retry, сравнение JSONB-ответа по порядку ключей, опечатки в inline-node | особенности сценариев проверки, не кода приложения | исправлены сценарии; в отчёте учтено, что JSONB может менять порядок ключей |
+| Дублирующая строка `integrations` в `architecture/overview.mdx`                                                                      | строка уже была в таблице модулей                  | старая строка заменена обновлённой                                          |

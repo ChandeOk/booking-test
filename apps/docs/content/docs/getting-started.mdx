@@ -35,7 +35,7 @@ curl http://localhost:3000/api/health
 | `web` | http://localhost:3001 | SPA администратора и клиентов: `/`, `/ui-kit` (далее — админка, публичное бронирование, личный кабинет) |
 | `api` | http://localhost:3000/api | NestJS API, health-check — `/api/health` |
 | `docs` | http://localhost:3002/docs | Эта документация (Fumadocs) |
-| `mock-external` | http://localhost:3003 | Имитация внешней системы (интеграции появятся в этапе 9) |
+| `mock-external` | http://localhost:3003 | Имитация внешней системы: приём webhooks, журнал, входящие события (этап 9) |
 | `postgres` | `localhost:5432` | PostgreSQL 17; используется сервисами внутри сети Compose |
 
 Как это устроено:
@@ -46,7 +46,7 @@ curl http://localhost:3000/api/health
 - `web` собирается Vite и раздаётся `nginx`; nginx проксирует `/api` на `http://api:3000`, поэтому
   SPA и API работают на одном origin (cookie-сессия этапа 3 не требует CORS).
 - `docs` — приложение Fumadocs (Next.js) на порту 3002, базовый путь `/docs`.
-- `mock-external` — NestJS-сервис на порту 3003 с заглушкой веб-страницы.
+- `mock-external` — NestJS-сервис на порту 3003: `POST /webhooks/booking` (проверка подписи и дедупликация), серверно-рендеримый UI настроек и действий, входящие запросы в API по `X-Api-Key`; по умолчанию получает демо-секрет и демо-ключ seed (`WEBHOOK_SECRET`, `DEFAULT_API_KEY`).
 
 Полезные команды:
 
@@ -82,6 +82,12 @@ Docker Compose использует `${VAR:-default}` и передаёт пер
 | `OPENAPI_ENABLED` | `true` в примере и compose | публикация OpenAPI (`/api/docs`, `/api/openapi.json`, `/api/openapi.yaml`); по умолчанию выключено при `NODE_ENV=production` |
 | `SESSION_SECRET` | dev-значение (38 символов) | секрет подписи JWT-сессии (HS256), минимум 32 символа; в production обязательно переопределить |
 | `COOKIE_SECURE` | не задано → `NODE_ENV === 'production'` | флаг `Secure` у cookie `session`; в Docker Compose задано `false` (локальный HTTP) |
+| `WEBHOOK_WORKER_ENABLED` | не задано → включён (кроме `NODE_ENV=test`) | явное включение/выключение воркера доставки webhooks (`true`/`false`) |
+| `WEBHOOK_WORKER_INTERVAL_MS` | `2000` | интервал опроса outbox-воркера (мс) |
+| `WEBHOOK_DELIVERY_TIMEOUT_MS` | `5000` | таймаут одного HTTP POST при доставке webhook (мс) |
+| `WEBHOOK_DELIVERY_BATCH_SIZE` | `10` | размер батча доставок за один проход воркера |
+| `DEMO_WEBHOOK_SECRET` | `whsec_demo_integration_secret_0001` | секрет подписи демо-endpoint'а (seed и `mock-external` в Compose) |
+| `DEMO_API_KEY` | `hb_live_demo_integration_key_0001` | демо API-ключ (seed; в БД только SHA-256 хеш; `mock-external` по умолчанию) |
 | `API_BASE_URL` | `http://localhost:3000` | адрес API для mock-external (в Compose — `http://api:3000`) |
 | `VITE_API_URL` | пусто | origin API для web, если он не совпадает с origin web |
 | `VITE_API_PROXY_TARGET` | `http://localhost:3000` | цель прокси `/api` в dev-сервере Vite |
@@ -152,10 +158,12 @@ pnpm --filter @booking/api build   # сборка в apps/api/dist
 | Расписание | все 7 дней, 10:00–22:00 |
 | Тарифы | базовое fallback-правило каждого зала: все дни, 00:00–24:00, порог 0 минут |
 | Промокод | `DEMO10` — скидка 10%, лимит 100 использований |
+| Webhook endpoint | URL `http://mock-external:3003/webhooks/booking`, события `booking.created`, `booking.updated`, `booking.cancelled`, секрет `whsec_demo_integration_secret_0001` |
+| API-ключ интеграции | «Demo external system», префикс `hb_live_demo`, ключ `hb_live_demo_integration_key_0001` (хранится только хеш) |
 
 Seed идемпотентен: повторный запуск ничего не дублирует (счётчики вставленных строк равны нулю).
-Константы `DEMO_OWNER_PHONE`, `DEMO_BUSINESS_SLUG`, `DEMO_PROMO_CODE` экспортируются из
-`apps/api/src/database/seed.ts`.
+Константы `DEMO_OWNER_PHONE`, `DEMO_BUSINESS_SLUG`, `DEMO_PROMO_CODE`, `DEMO_WEBHOOK_URL`,
+`DEMO_WEBHOOK_SECRET`, `DEMO_API_KEY` экспортируются из `apps/api/src/database/seed.ts`.
 
 ## Web-приложение [#web]
 
@@ -188,13 +196,21 @@ pnpm --filter @booking/docs build
 
 ## Mock-external [#mock-external]
 
-`apps/mock-external` — NestJS-каркас внешней системы (порт 3003):
+`apps/mock-external` — имитация внешней системы (порт 3003):
 
-- `GET /` — страница-заглушка с описанием сервиса и адресом API;
+- `GET /` — UI на русском: настройки подключения (URL API, `X-Api-Key`, `businessId`, секрет
+  проверки подписи), журнал принятых webhooks, список полученных броней с кнопками «Завершить
+  (completed)», «Неявка (no_show)», «Отменить из внешней системы», повтор с тем же или новым
+  `Idempotency-Key` и журнал ответов API;
+- `POST /webhooks/booking` — приём исходящих webhooks платформы: проверка `X-Webhook-Signature`,
+  дедупликация по `X-Webhook-Id`, запись в журнал (невалидная подпись сохраняется как `invalid` и не
+  обрабатывается);
 - `GET /health` — `{ "status": "ok", "service": "mock-external", "timestamp": "..." }`.
 
-В этапе 9 сервис получит приём исходящих webhooks, журнал доставок и отправку входящих событий
-(смена статуса, отмена) в API платформы.
+Состояние хранится в памяти процесса. Пошаговый сценарий, настройка и API —
+[Mock внешняя система](/docs/integrations/mock-external); исходящие и входящие события —
+[Исходящие webhooks](/docs/integrations/outgoing-webhooks) и
+[Входящий API](/docs/integrations/incoming-api).
 
 ## Скрипты монорепозитория
 
