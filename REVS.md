@@ -589,3 +589,21 @@
 - **Где отражено:** `apps/docs/content/docs/adr/{tech-decisions,bukza-migration,commercial-estimate}.mdx`,
   `apps/docs/content/docs/adr/meta.json`, `apps/docs/content/docs/index.mdx`, `ROADMAP.md`,
   `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-11): documentation, rationale and delivery` (`b031320`).
+
+### 19. `LOCAL_RUN.md` — простой запуск и перезапуск с нуля (26.12.2026)
+
+- **Правка пользователя:** создать отдельный `LOCAL_RUN.md` с максимально простыми командами,
+  сгруппированными по этапам с коротким описанием; предварительно протестировать; добавить ссылку в
+  начало `README.md`; указать проверенную версию Linux и отдельно команды для Windows и Apple.
+- **Что сделано:**
+  - создан `LOCAL_RUN.md`: требования, адреса и демо-вход, для Linux — первый запуск (`.env` →
+    `docker compose up --build -d` → `docker compose ps` → health-check), остановка с сохранением
+    данных, перезапуск с нуля (`down -v` → `up --build -d`), полезные команды; отдельные разделы для
+    Windows (PowerShell, `Copy-Item`, `curl.exe`) и macOS (`open`), пометка «не проверялось» для них;
+  - ссылка `LOCAL_RUN.md` добавлена первой строкой после заголовка `README.md`; добавлен в карту
+    репозитория `AGENTS.md`;
+  - протестировано на Linux (Ubuntu 26.04.1 LTS, Docker 29.8.2, Docker Compose v5.5.1): чистый
+    первый запуск после `down -v`, health `200`, Demo Studio с тремя залами; `down` → `up -d` с
+    сохранением данных; повторный `down -v` → `up --build -d` с автоматическими миграциями и seed;
+    web/docs/mock-external отвечают `200`.
+- **Где отражено:** `LOCAL_RUN.md`, `README.md`, `AGENTS.md`, `REVS.md`.
