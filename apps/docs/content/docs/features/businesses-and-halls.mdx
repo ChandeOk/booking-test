@@ -112,7 +112,7 @@ Slug — сегмент публичной ссылки `http://localhost:3001/b
   3. fallback-правило `pricing_rules`: `day_of_week = null`, `starts_at_minute = 0`,
      `ends_at_minute = 1440`, `duration_from_minutes = 0`, `price_per_hour = baseHourlyRate` из
      запроса или `DEFAULT_BASE_HOURLY_RATE` (1500 ₽ = `150000` копеек в час).
-  Особая тарифная сетка и CRUD правил появятся в этапе 5.
+  Особая тарифная сетка и CRUD правил реализованы в этапе 5 — см. [Тарифная сетка и расчёт стоимости](/docs/features/pricing).
 - **Обновление.** `PATCH .../halls/:hallId` меняет `name`, `description`, `capacity`, `sortOrder`
   или `isActive` (переименование в занятое имя, в том числе в другом регистре, → `HALL_NAME_TAKEN`;
   переименование в собственное имя с другим регистром допустимо).
@@ -168,7 +168,7 @@ Slug — сегмент публичной ссылки `http://localhost:3001/b
 | `/admin/$businessId/` | редирект на `/admin/$businessId/halls` |
 | `/admin/$businessId/halls` | список залов, создание/редактирование в `HallFormDialog`, деактивация/активация, ссылки на расписание и «Тарифы» |
 | `/admin/$businessId/halls/$hallId/schedule` | редактор расписания зала (`ScheduleEditor`) |
-| `/admin/$businessId/halls/$hallId/pricing` | заглушка раздела тарифов (этап 5) |
+| `/admin/$businessId/halls/$hallId/pricing` | правила тарифов зала и калькулятор-превью ([подробнее](/docs/features/pricing#frontend)) |
 | `/admin/$businessId/calendar` | заглушка календаря (этап 6), сюда ведёт кнопка «Перейти в календарь» из онбординга |
 | `/admin/$businessId/settings` | настройки бизнеса (владелец — редактирование, администратор — просмотр) |
 
@@ -180,12 +180,13 @@ Slug — сегмент публичной ссылки `http://localhost:3001/b
   (`extractBusinessIdFromPathname`).
 - **Навигация.** `ShellLayout` принимает `ReactNode[]` в `navItems`; ссылки — `ShellNavLink`
   (создан через `createLink`, активный пункт получает `data-status="active"`), заглушки будущих
-  разделов — `ShellNavStub` с подсказкой этапа («Тарифы · этап 5», «Промокоды · этап 8»,
+  разделов — `ShellNavStub` с подсказкой («Тарифы · в зале» — правила привязаны к залу, «Промокоды · этап 8»,
   «Интеграции · этап 9»).
 - **Диалог зала** (`HallFormDialog`): `Dialog` UI SDK; поля «Название зала», «Описание»,
   «Вместимость, чел.» и при создании «Базовый тариф, ₽/час» (по умолчанию 1500). Валидация локальная,
   ошибка API показывается в диалоге через `getHallErrorMessage` (`HALL_NAME_TAKEN`, `HALL_NOT_FOUND`,
-  `SCHEDULE_INVALID`, `VALIDATION_FAILED`). В режиме редактирования тариф не меняется — это этап 5.
+  `SCHEDULE_INVALID`, `VALIDATION_FAILED`). В режиме редактирования базовый тариф не меняется —
+  для этого есть раздел «Тарифы» зала ([Тарифная сетка и расчёт стоимости](/docs/features/pricing)).
 - **Деньги.** API хранит копейки; ввод в рублях переводится `parseRublesToKopecks` (пробелы,
   запятая или точка, до 2 знаков после запятой), вывод форматируется `formatKopecksAsRubles`
   (`Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB' })`), в поле ставки значение

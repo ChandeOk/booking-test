@@ -35,21 +35,27 @@ export function formatKopecksAsRublesInput(kopecks: number): string {
 /**
  * Parses a ruble input value into kopecks.
  *
- * @param rawRubles - User input in rubles: `1500`, `1 500`, `1500,50`, `1500.5`.
- * @returns Positive integer amount in kopecks, or `null` when the input is not a positive number with at most 2 decimal digits.
- * @remarks See {@link http://localhost:3002/docs/features/businesses-and-halls#halls | Halls}.
+ * @param rawRubles - User input in rubles: `1500`, `1 500`, `1500,50`, `1500.5`, `0`.
+ * @param options - `allowZero: true` accepts `0` (used by free pricing rules).
+ * @returns Integer amount in kopecks, or `null` when the input is not a non-negative number with at most 2 decimal digits.
+ * @remarks By default the rate must be strictly positive (hall base rate); pricing rules allow `0`. See {@link http://localhost:3002/docs/features/pricing#model | Pricing model}.
  */
-export function parseRublesToKopecks(rawRubles: string): number | null {
+export function parseRublesToKopecks(
+  rawRubles: string,
+  options: { readonly allowZero?: boolean } = {},
+): number | null {
   const normalizedRubles = rawRubles.replace(/[\s\u00A0\u202F]/g, '').replace(',', '.');
   if (!/^\d+(?:\.\d{1,2})?$/.test(normalizedRubles)) {
     return null;
   }
   const rubles = Number(normalizedRubles);
-  if (!Number.isFinite(rubles) || rubles <= 0) {
+  const minimumRubles = options.allowZero === true ? 0 : Number.MIN_VALUE;
+  if (!Number.isFinite(rubles) || rubles < minimumRubles) {
     return null;
   }
   const kopecks = Math.round(rubles * KOPECKS_PER_RUBLE);
-  if (!Number.isSafeInteger(kopecks) || kopecks <= 0) {
+  const minimumKopecks = options.allowZero === true ? 0 : 1;
+  if (!Number.isSafeInteger(kopecks) || kopecks < minimumKopecks) {
     return null;
   }
   return kopecks;

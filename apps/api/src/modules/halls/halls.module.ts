@@ -15,5 +15,6 @@ import { HallsService } from './halls.service';
   imports: [BusinessesModule],
   controllers: [HallsController],
   providers: [HallsService, HallsRepository],
+  exports: [HallsService, HallsRepository],
 })
 export class HallsModule {}

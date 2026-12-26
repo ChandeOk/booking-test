@@ -1,29 +1,248 @@
 ---
 title: Тарифная сетка и расчёт стоимости
-description: Модель pricing_rules, алгоритм разбиения интервала и расчёта цены, котировка (этап 5)
+description: Модель pricing_rules, специфичность и конфликты правил, алгоритм разбиения интервала, округление half-up и котировка (этап 5)
 ---
 
-Раздел будет наполнен в **этапе 5**. Контракты — `packages/contracts/src/pricing.ts` (`pricingRuleSchema`,
-`createPricingRuleSchema`, `updatePricingRuleSchema`, `quoteRequestSchema`, `quoteSegmentSchema`,
-`quoteResponseSchema`), таблица — `pricing_rules`.
+Этап 5 закрывает требование 3.3 (`DESC.md`): стоимость зависит от зала, дня недели, времени суток
+и продолжительности брони, а при пересечении тарифных интервалов цена считается автоматически с
+разбивкой по сегментам. Контракты — `packages/contracts/src/pricing.ts`, таблица — `pricing_rules`,
+доменный модуль — `apps/api/src/modules/pricing/domain/`.
 
-Модель правила (`pricing_rules`): зал, день недели (`1–7` или `NULL` — любой), окно времени суток
-`[startsAtMinute, endsAtMinute)` в таймзоне бизнеса, порог длительности `durationFromMinutes`
-(общая длительность брони ≥ порога) и ставка `pricePerHour` в копейках за час. У каждого зала есть
-fallback-правило «базовый тариф»: все дни, 00:00–24:00, порог 0.
+## Модель правила [#model]
+
+`pricing_rules`: `business_id`, `hall_id`, `day_of_week` (`1–7` или `NULL` — «любой день»),
+`starts_at_minute`, `ends_at_minute` (полуоткрытое окно `[starts, ends)` в минутах от полуночи
+`0..1440` в таймзоне бизнеса), `duration_from_minutes` (порог общей длительности брони, `0..1440`,
+`0` — для броней любой длительности), `price_per_hour` (целое, **копейки за час**, допускается `0` —
+бесплатный интервал), `is_fallback`, timestamps. Индексы: `(hall_id)`, `(business_id)`, уникальный
+частичный индекс `pricing_rules_hall_fallback_unique` на `(hall_id) WHERE is_fallback = true` —
+у зала не больше одного базового правила.
+
+Ограничения БД (`0001_core_schema.sql`): `starts_at_minute < ends_at_minute` в пределах `0..1440`,
+`duration_from_minutes` `0..1440`, `price_per_hour >= 0`. Контракт:
+`createPricingRuleSchema` / `updatePricingRuleSchema` (`pricePerHour` — `minorUnitsSchema`, ≥ 0),
+сущность `pricingRuleSchema` содержит поле `isFallback`.
+
+## Базовое правило (fallback) [#fallback]
+
+При создании зала в той же транзакции создаётся fallback-правило «базовый тариф»:
+`day_of_week = NULL`, `00:00–24:00`, `duration_from_minutes = 0`, `price_per_hour` из
+`baseHourlyRate` или `DEFAULT_BASE_HOURLY_RATE` (1500 ₽ = `150000` копеек), `is_fallback = true`
+(`HallsRepository.createWithDefaults`; миграция `0004_pricing_rule_fallback_flag.sql` добавила
+колонку `is_fallback` и заполнила её для существующих базовых правил).
+
+Правила работы:
+
+- базовое правило можно **редактировать целиком** — ставку, окно, день недели и порог длительности
+  (`PATCH`), это позволяет, например, сузить базовое окно и добавить вечерний тариф «на все дни»;
+- базовое правило **нельзя удалить**: `DELETE` возвращает `409 PRICING_RULE_CONFLICT` (проверка по
+  флагу `is_fallback`, а не по форме окна, поэтому сужение окна не снимает защиту);
+- удаление возможно только для пользовательских правил.
+
+Если базовое окно сужено, часть интервалов может остаться без покрытия — это не ошибка сохранения,
+а предупреждение в UI; котировка для такого интервала вернёт `PRICING_RULE_MISSING` (см.
+[Покрытие](#coverage)).
+
+## Валидация правила [#validation]
+
+`getPricingRuleValidationIssues` / `assertValidPricingRule`: `dayOfWeek` — `1..7` или `null`;
+`startsAtMinute`/`endsAtMinute` — в `0..1440` и `startsAtMinute < endsAtMinute`;
+`durationFromMinutes` — `0..1440`; `pricePerHour` — целое `≥ 0`. Схема запроса ловит ошибки
+контракта (`400 VALIDATION_FAILED`), сервис повторяет проверку после merge с сохранённой строкой
+(например, при `PATCH` только `startsAtMinute`) и отвечает `422 PRICING_RULE_INVALID`.
+
+## Конфликты и специфичность [#conflicts]
+
+- **Специфичность** правила — пара `(день недели, порог длительности)`: конкретный день `1–7`
+  важнее `NULL`, а правило с `NULL` и порогом 0 — правило «любой день, любая длительность».
+- **Неоднозначный конфликт** — два правила зала с одинаковой специфичностью (`dayOfWeek` равны,
+  включая оба `NULL`, и `durationFromMinutes` равны), окна которых пересекаются
+  (`starts < other.ends && other.starts < ends`). Такие правила одинаково специфичны для одного
+  сегмента, поэтому при `POST`/`PATCH` сервис (`findConflictingPricingRule`) возвращает
+  `409 PRICING_RULE_CONFLICT` с `details.conflictingRuleId`.
+- **Разрешены:** касание окнами (`endsAtMinute = startsAtMinute` следующего), правила с разным
+  порогом длительности (например, базовое `durationFromMinutes = 0` и правило «от 3 часов» на всё
+  окно `00:00–24:00`), конкретный день поверх «любого дня» с тем же окном и порогом. Следствие:
+  правило «на все дни» с порогом 0 поверх базового `00:00–24:00` конфликтует с базовым — нужно
+  либо указать конкретные дни, либо поднять порог длительности, либо сначала сузить окно базового.
+
+## Покрытие и непокрытые интервалы [#coverage]
+
+Покрытие считают только правила с порогом `durationFromMinutes = 0` (правила с большим порогом
+лишь меняют цену длинных броней и не покрывают короткие). `getUncoveredPricingIntervals(rules)` из
+`@booking/contracts` для каждого дня `1–7` объединяет окна покрывающих правил (день совпадает или
+`NULL`) и возвращает непокрытые полуоткрытые диапазоны `[startsAtMinute, endsAtMinute)` в пределах
+`00:00–24:00`. Функция общая для API и web: страница тарифов показывает предупреждение
+«Есть непокрытые интервалы» со списком дней и диапазонов, если базовое окно сужено и появились
+дыры. Сами по себе такие дыры сохранять не запрещено — их закрывает ошибка котировки
+`PRICING_RULE_MISSING`, а не запрет `PATCH`.
 
 ## Алгоритм расчёта [#algorithm]
 
-1. Бронь `[startsAt, endsAt)` в таймзоне бизнеса разбивается на сегменты по границам локальных
-   дней и границам всех окнов правил зала.
-2. Для сегмента выбирается правило: зал совпадает; день недели — специфичный важнее «любого»;
-   сегмент покрыт окном правила; `durationFromMinutes ≤ общая длительность брони`; среди подходящих
-   берётся правило с наибольшим `durationFromMinutes`. Если правила нет — `PRICING_RULE_MISSING`.
-3. Стоимость сегмента — `pricePerHour × минуты / 60`; накопление ведётся в точных единицах
-   «копейка × минута», итог `baseAmount` округляется half-up до копейки.
-4. Промокод (этап 8): `discountAmount` и `totalAmount = baseAmount − discountAmount`; поля
-   `discountAmount` и `totalAmount` уже входят в `quoteResponseSchema`.
+Чистые функции — `apps/api/src/modules/pricing/domain/quote.ts` (`validateQuoteInterval`,
+`calculateQuote`) и `rules.ts`. Время переводится через Luxon (`common/time/time.ts`, [ADR-002](/docs/adr/002-time-handling));
+в БД и API — UTC (ISO-8601).
 
-Эндпоинты: `POST /api/businesses/:businessId/pricing/quote` и публичный
-`POST /api/public/businesses/:slug/pricing/quote`; CRUD правил — в
-[справочнике API](/docs/api-reference). Время — по [ADR-002](/docs/adr/002-time-handling).
+1. **Проверка интервала** (`validateQuoteInterval`): `startsAt < endsAt`, обе границы кратны
+   целой минуте (`% 60000 === 0`) → иначе `INVALID_TIME_RANGE`; длительность
+   `30..1440` минут (`MIN_BOOKING_DURATION_MINUTES`..`MAX_BOOKING_DURATION_MINUTES`, те же лимиты,
+   что у будущего создания брони) → иначе `BOOKING_DURATION_OUT_OF_RANGE`.
+2. **Рабочие часы** (в сервисе котировки): `isIntervalWithinWorkingHours(schedule.days, startsAt,
+   endsAt, timezone)` из модуля расписания — весь интервал должен входить в рабочие интервалы зала
+   в таймзоне бизнеса, иначе `BOOKING_OUTSIDE_WORKING_HOURS`
+   ([расписание](/docs/features/schedule#algorithm)).
+3. **Разбиение на сегменты** (`calculateQuote`): границы сегментов — начало и конец брони, локальные
+   полуночи в таймзоне бизнеса (`00:00` и `24:00` каждого затронутого дня) и границы окон
+   `[startsAtMinute, endsAtMinute)` всех правил, применимых к дню (правила `NULL` — к каждому дню,
+   конкретный день — к своему дню недели по локальной дате). Соседние границы образуют полуоткрытые
+   сегменты `[from, to)`; каждый сегмент целиком лежит внутри одного локального дня и одного окна.
+4. **Выбор правила для сегмента** (`selectPricingRule`): подходят правила, где
+   `(dayOfWeek === null || dayOfWeek === день сегмента)`, `startsAtMinute <= начало сегмента` и
+   `конец сегмента <= endsAtMinute` (сегмент покрыт окном целиком), `durationFromMinutes <=
+   общая длительность брони`. Среди подходящих сортировка по убыванию специфичности: **конкретный
+   день важнее «любого дня»**, затем **больший `durationFromMinutes`**; для детерминированности при
+   равных — более узкое окно, более ранний старт, лексикографический `id`. Первое правило —
+   выбранное. Нет подходящего правила → `PRICING_RULE_MISSING` с `details` (`from`, `to`,
+   `dayOfWeek`, `startsAtMinute`, `endsAtMinute`, `totalMinutes`).
+5. **Начисление**: вклад сегмента `pricePerHour × minutes` (точные целые «копейка × минута»),
+   общий числитель `N = Σ pricePerHour × minutes`, `totalMinutes = Σ minutes`.
+
+## Политика округления [#rounding]
+
+- `baseAmount = roundHalfUp(N / 60)` — целочисленное half-up (`x.5` округляется вверх, `roundHalfUpDivide(num, 60) = floor((2·num + 60) / 120)`).
+- Вклад каждого сегмента `r_i = roundHalfUp(pricePerHour_i × minutes_i / 60)`.
+- Копеечный остаток `baseAmount − Σ r_i` (не больше чем примерно по половине копейки на сегмент)
+  относится с конца: сначала последнему сегменту; если его сумма стала бы отрицательной — он
+  обнуляется, остаток переносится к предыдущему, и так далее. Поэтому **`Σ segments[].amount ===
+  baseAmount` всегда**, а суммы сегментов не бывают отрицательными.
+- В ответе `quoteResponseSchema`: `discountAmount = 0`, `totalAmount = baseAmount` — промокоды
+  подключаются в этапе 8 (поле `promoCode` запроса сейчас принимается контрактом и игнорируется).
+- Один и тот же результат `calculateQuote` используется для quote и (в этапе 6) для создания брони.
+
+## Примеры расчёта [#examples]
+
+**Несколько окон в одной брони.** Базовое правило `1500 ₽/час` (все дни, `00:00–24:00`), правило
+понедельника `10:00–14:00` — `2000 ₽/час`, правило понедельника `18:00–22:00` — `1200 ₽/час`.
+Бронь в понедельник `13:00–19:00` (360 минут) разбивается на три сегмента:
+
+| Сегмент | Правило | Минут | Сумма |
+| --- | --- | --- | --- |
+| 13:00–14:00 | понедельник 10:00–14:00, 2000 ₽/ч | 60 | 2000 ₽ (`200000` коп.) |
+| 14:00–18:00 | базовое, 1500 ₽/ч | 240 | 6000 ₽ (`600000` коп.) |
+| 18:00–19:00 | понедельник 18:00–22:00, 1200 ₽/ч | 60 | 1200 ₽ (`120000` коп.) |
+
+`baseAmount = 920000` копеек (`9200 ₽`), `totalMinutes = 360`.
+
+**Переход через полночь и смена дня недели.** Правило воскресенья `1800 ₽/час`, понедельника —
+`2400 ₽/час`. Бронь воскресенье `23:00` – понедельник `01:00` (120 минут): сегмент `23:00–24:00`
+(воскресенье, `180000` коп.) + `00:00–01:00` (понедельник, `240000` коп.) = `420000` копеек.
+
+**Пороги длительности.** Базовое `1500 ₽/час`; «любой день, 00:00–24:00, от 180 минут» — `1200 ₽/час`;
+«любой день, от 360 минут» — `900 ₽/час`. Бронь 90 минут → базовое (`2250 ₽`); 180 или 210 минут →
+правило «от 180 минут»; 360 минут → правило «от 360 минут». Конкретный день важнее «любого»:
+если у понедельника есть правило `2500 ₽/час` с порогом 0, то 180-минутная бронь в понедельник
+считается по нему (`7500 ₽`), а не по «любому дню от 180 минут»; если у понедельника же есть правило
+`2000 ₽/час` с порогом 180, побеждает оно (больший порог при том же дне).
+
+**Неполный час и остаток округления.** `100001` коп./час (1000,01 ₽/ч), 90 минут →
+`100001 × 90 / 60 = 150001.5` → half-up `150002` коп. Четыре 10-минутных сегмента по `100001`
+коп./час: вклады по `16667` коп. (сумма `66668`), точный итог `100001 × 40 / 60 = 66667.33…` →
+`baseAmount = 66667`; остаток `−1` коп. переносится в последний сегмент: суммы `[16667, 16667,
+16667, 16666]`, их сумма равна `66667`.
+
+**Непокрытый интервал.** Базовое правило сужено до `11:00–21:00`, других правил нет; бронь
+`10:00–11:30` внутри рабочих часов зала → сегмент `10:00–11:00` не покрыт → `PRICING_RULE_MISSING`.
+
+## API [#api]
+
+| Метод и путь | Успех | Доступ | Описание |
+| --- | --- | --- | --- |
+| `GET /api/businesses/:businessId/halls/:hallId/pricing-rules` | `200` | участник | список правил зала (`PricingRule[]`): сортировка по порогу длительности, дню (`NULL` первым), началу окна |
+| `POST /api/businesses/:businessId/halls/:hallId/pricing-rules` | `201` | участник | создать правило (`createPricingRuleSchema`, `pricePerHour ≥ 0`); `409 PRICING_RULE_CONFLICT` при неоднозначном пересечении |
+| `PATCH /api/businesses/:businessId/halls/:hallId/pricing-rules/:ruleId` | `200` | участник | изменить правило (`updatePricingRuleSchema`); merged-правило валидируется заново; `422 PRICING_RULE_INVALID`, `409 PRICING_RULE_CONFLICT` |
+| `DELETE /api/businesses/:businessId/halls/:hallId/pricing-rules/:ruleId` | `204` | участник | удалить пользовательское правило; базовое → `409 PRICING_RULE_CONFLICT` |
+| `POST /api/businesses/:businessId/pricing/quote` | `200` | участник | админская котировка (`quoteRequestSchema` → `quoteResponseSchema`); допускается и неактивный зал своего бизнеса |
+| `POST /api/public/businesses/:slug/pricing/quote` | `200` | публичный (`@Public()`) | публичная котировка: бизнес по slug, только **активный** зал этого бизнеса |
+
+Правила меняют оба участника — `owner` и `admin` (`AuthGuard` + `BusinessMemberGuard`, как у залов
+и расписания). Чужие идентификаторы: `404 BUSINESS_NOT_FOUND` (чужой бизнес), `404 HALL_NOT_FOUND`
+(чужой/неактивный зал в публичном quote, неточный `hallId`), `404 PRICING_RULE_NOT_FOUND` (правило
+не найдено или невалидный UUID). Тело quote: `{ hallId, startsAt, endsAt, promoCode? }`; в ответе
+`{ baseAmount, discountAmount, totalAmount, totalMinutes, segments: [{ from, to, dayOfWeek,
+pricingRuleId, pricePerHour, minutes, amount }] }`.
+
+## Ошибки [#errors]
+
+Формат единый: `{ code, message, details?, requestId }` ([справочник API](/docs/api-reference#errors)).
+
+| Код | HTTP | Когда возникает |
+| --- | --- | --- |
+| `VALIDATION_FAILED` | 400 | тело запроса не прошло Zod-схему (`create/updatePricingRuleSchema`, `quoteRequestSchema`: минуты/ставка/день вне диапазона, `startsAt >= endsAt`) |
+| `UNAUTHORIZED` | 401 | нет/невалидна сессия на админских маршрутах |
+| `BUSINESS_NOT_FOUND` | 404 | чужой/несуществующий бизнес (в т.ч. неизвестный slug публичного quote) |
+| `HALL_NOT_FOUND` | 404 | зал не найден в бизнесе; в публичном quote — неактивный или чужой зал |
+| `PRICING_RULE_NOT_FOUND` | 404 | правило не найдено в зале или невалидный UUID |
+| `PRICING_RULE_CONFLICT` | 409 | пересечение окон правил с одинаковыми `dayOfWeek` и `durationFromMinutes`; попытка удалить базовое правило |
+| `PRICING_RULE_INVALID` | 422 | доменная проверка merged-правила (`assertValidPricingRule`) не пройдена |
+| `PRICING_RULE_MISSING` | 422 | для сегмента интервала нет подходящего правила (`details`: `from`, `to`, `dayOfWeek`, `totalMinutes`, …) |
+| `INVALID_TIME_RANGE` | 422 | `endsAt <= startsAt`, границы не кратны целой минуте |
+| `BOOKING_DURATION_OUT_OF_RANGE` | 422 | длительность вне `30..1440` минут (`details`: `totalMinutes`, `minMinutes`, `maxMinutes`) |
+| `BOOKING_OUTSIDE_WORKING_HOURS` | 422 | интервал не входит в рабочие часы зала по расписанию |
+
+## Frontend [#frontend]
+
+Страница `/admin/$businessId/halls/$hallId/pricing` (`apps/web/src/routes/admin/$businessId/halls/$hallId/pricing.tsx`)
+заменила заглушку этапа 4; ссылка «Тарифы» есть в карточке каждого зала. В навигации бизнеса пункт
+«Тарифы» — заглушка-подсказка «в зале», т.к. правила привязаны к залу.
+
+- **Список правил:** карточки с днём («Любой день» или день недели), бейджем «Базовый тариф» для
+  `isFallback`, окном `ЧЧ:ММ–ЧЧ:ММ`, порогом («для любой длительности», «от 30 мин», «от 3 ч»),
+  ставкой `formatKopecksAsRubles(pricePerHour) + ' в час'`. Действия «Изменить» и «Удалить»;
+  у базового правила кнопка «Удалить» заблокирована (`title` с пояснением).
+- **Диалог правила** (`PricingRuleDialog`): выбор дня (Select UI SDK: «Любой день» + 7 дней),
+  текстовые поля времени `ЧЧ:ММ` (допускается `24:00`, парсинг `parseTimeOfDay`), порог в минутах
+  (`0..1440`), ставка в рублях (`parseRublesToKopecks(raw, { allowZero: true })`, допускается `0` —
+  бесплатный интервал). В диалоге — подсказка о специфичности и, для базового правила, напоминание,
+  что его можно менять, но нельзя удалить. Ошибки API показываются через `getPricingErrorMessage`
+  (`PRICING_RULE_CONFLICT`, `PRICING_RULE_INVALID`, …); успех — тост.
+- **Предупреждение о покрытии:** `getUncoveredPricingIntervals(rules)` + `describeUncoveredIntervals`
+  выводят `role="alert"` со списком дней и диапазонов («Базовые правила (порог 0 мин) не
+  покрывают: …»), когда после сужения базового окна есть дыры.
+- **Калькулятор-превью** (`PricingCalculator`): дата (`input type="date"`, по умолчанию сегодня в
+  таймзоне бизнеса), время начала `ЧЧ:ММ`, длительность (Select: 30 мин … 24 ч). Локальные
+  дата/время переводятся в UTC-интервал через Luxon (`lib/business-time.ts`:
+  `buildUtcIntervalFromLocalInput`, `getTodayDateInTimeZone`, `formatLocalIntervalInTimeZone`), затем
+  `usePricingQuote` вызывает `POST /api/businesses/:businessId/pricing/quote`. Показываются итог
+  (`formatKopecksAsRubles(totalAmount)`), длительность и разбивка по сегментам: локальный интервал
+  (`28.12 13:00–14:00`), день недели, минуты, ставка и сумма. Ошибки котировки
+  (`BOOKING_OUTSIDE_WORKING_HOURS`, `BOOKING_DURATION_OUT_OF_RANGE`, `PRICING_RULE_MISSING`,
+  `INVALID_TIME_RANGE`) выводятся по-русски без повторов запроса (`retry: false`).
+- **TanStack Query:** ключи `['businesses', 'detail', businessId, 'halls', hallId, 'pricing-rules']`
+  и `…, 'quote', startsAt, endsAt` (`features/pricing/queries.ts`); `usePricingRules`,
+  `usePricingQuote`, мутации `useCreatePricingRule`/`useUpdatePricingRule`/`useDeletePricingRule`.
+  Мутации инвалидируют список правил и префикс `…, 'quote'` (калькулятор сразу пересчитывается);
+  успешная котировка кэшируется по интервалу.
+- **Деньги:** ввод в рублях (`parseRublesToKopecks` с `allowZero`), отображение
+  `formatKopecksAsRubles`; в API — копейки. В эпоху этапа 8 в калькулятор добавится промокод и
+  `discountAmount`/`totalAmount`.
+
+## Тесты и ограничения
+
+- `apps/api/src/modules/pricing/domain/quote.spec.ts` (Vitest, 18 тестов): half-up и неполный час,
+  несколько окон в одной брони, переход через полночь и смена дня недели, будни/выходные, пороги
+  длительности и приоритет конкретного дня над «любым», касание границ и границы окна `24:00`,
+  перенос остатка округления (включая неотрицательность сегментов), границы 30 минут и 24 часа,
+  `PRICING_RULE_MISSING` (пусто и суженное окно), `INVALID_TIME_RANGE` / `BOOKING_DURATION_OUT_OF_RANGE`,
+  валидация полей правила, конфликты и исключение редактируемого правила.
+- `apps/api/src/modules/pricing/pricing.controller.spec.ts` (`@nestjs/testing` + supertest): 401 и
+  изоляция тенантов, CRUD правил (`admin` и `owner`), ставка 0, валидация, `PRICING_RULE_CONFLICT`
+  и `PRICING_RULE_INVALID`, запрет удаления базового правила (даже после `PATCH` его окна), админская
+  и публичная котировка (включая неактивный зал), `BOOKING_DURATION_OUT_OF_RANGE`,
+  `BOOKING_OUTSIDE_WORKING_HOURS`, `INVALID_TIME_RANGE`, `PRICING_RULE_MISSING`, неизвестный slug.
+- Контракты (`packages/contracts/src/contracts.spec.ts`): `pricePerHour = 0` допустим,
+  отрицательный — нет; `pricingRuleSchema` с `isFallback`; `getUncoveredPricingIntervals`.
+
+Ограничения прототипа: промокоды и скидки — этап 8 (`discountAmount = 0`, `promoCode` в quote пока
+игнорируется); минимум и максимум длительности проверяются в quote так же, как будут проверяться
+при создании брони в этапе 6; несколько интервалов на день в расписании не поддерживаются; ставка
+задаётся только за час (без фиксированной цены за бронь).

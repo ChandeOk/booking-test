@@ -4,6 +4,7 @@ import { HealthModule } from './health/health.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BusinessesModule } from './modules/businesses/businesses.module';
 import { HallsModule } from './modules/halls/halls.module';
+import { PricingModule } from './modules/pricing/pricing.module';
 
 /**
  * Root module of the booking API. Feature modules are added stage by stage.
@@ -11,6 +12,6 @@ import { HallsModule } from './modules/halls/halls.module';
  * @remarks See {@link http://localhost:3002/docs/architecture/overview | Architecture overview}.
  */
 @Module({
-  imports: [DatabaseModule, HealthModule, AuthModule, BusinessesModule, HallsModule],
+  imports: [DatabaseModule, HealthModule, AuthModule, BusinessesModule, HallsModule, PricingModule],
 })
 export class AppModule {}

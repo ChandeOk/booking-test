@@ -152,6 +152,7 @@ export class HallsRepository {
           endsAtMinute: 1440,
           durationFromMinutes: 0,
           pricePerHour: hallInput.baseHourlyRate,
+          isFallback: true,
         });
 
         return createdHall;

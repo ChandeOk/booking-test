@@ -61,7 +61,7 @@ function BusinessLayout() {
         <ShellNavLink to="/admin/$businessId/halls" params={{ businessId }}>
           Залы и расписание
         </ShellNavLink>
-        <ShellNavStub label="Тарифы" hint="этап 5" />
+        <ShellNavStub label="Тарифы" hint="в зале" />
         <ShellNavStub label="Промокоды" hint="этап 8" />
         <ShellNavStub label="Интеграции" hint="этап 9" />
         <ShellNavLink to="/admin/$businessId/settings" params={{ businessId }}>

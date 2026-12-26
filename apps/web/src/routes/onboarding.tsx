@@ -599,7 +599,7 @@ function OnboardingPage() {
             <h2 className="text-lg font-semibold text-foreground">Базовый тариф</h2>
             <p className="mt-xs text-sm text-muted-foreground">
               Ставка за час для всех дней и часов. Особые правила по дням, времени и длительности
-              можно добавить позже в разделе «Тарифы» (этап 5).
+              можно добавить позже в разделе «Тарифы» зала.
             </p>
           </div>
 
@@ -678,7 +678,7 @@ function OnboardingPage() {
 
           <p className="text-sm text-muted-foreground">
             Календарь бронирований появится в этапе 6, а уже сейчас можно добавить ещё залы,
-            настроить расписание и изменить тариф.
+            настроить расписание и правила тарифов.
           </p>
 
           <div className="flex flex-wrap items-center gap-sm">

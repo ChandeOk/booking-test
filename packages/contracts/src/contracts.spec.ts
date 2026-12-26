@@ -10,11 +10,13 @@ import {
   createPromoCodeSchema,
   ERROR_CODES,
   generateBusinessSlugFromName,
+  getUncoveredPricingIntervals,
   hallScheduleSchema,
   isReservedBusinessSlug,
   normalizeBusinessSlug,
   normalizePhoneInput,
   phoneSchema,
+  pricingRuleSchema,
   promoCodeValueSchema,
   quoteRequestSchema,
   RESERVED_BUSINESS_SLUGS,
@@ -294,5 +296,96 @@ describe('default hall schedule', () => {
       ),
     ).toBe(true);
     expect(hallScheduleSchema.safeParse(defaultSchedule).success).toBe(true);
+  });
+});
+
+describe('pricing rule contract helpers', () => {
+  const fallbackRule = {
+    dayOfWeek: null,
+    startsAtMinute: 0,
+    endsAtMinute: 1440,
+    durationFromMinutes: 0,
+  };
+
+  it('allows a zero hourly rate and rejects a negative one', () => {
+    const freeRuleResult = createPricingRuleSchema.safeParse({
+      dayOfWeek: 1,
+      startsAtMinute: 600,
+      endsAtMinute: 720,
+      pricePerHour: 0,
+    });
+    expect(freeRuleResult.success).toBe(true);
+
+    const negativePriceResult = createPricingRuleSchema.safeParse({
+      dayOfWeek: 1,
+      startsAtMinute: 600,
+      endsAtMinute: 720,
+      pricePerHour: -1,
+    });
+    expect(negativePriceResult.success).toBe(false);
+  });
+
+  it('accepts a pricing rule entity with the isFallback marker', () => {
+    const parsedRule = pricingRuleSchema.safeParse({
+      id: validUuid,
+      businessId: validUuid,
+      hallId: validUuid,
+      dayOfWeek: null,
+      startsAtMinute: 0,
+      endsAtMinute: 1440,
+      durationFromMinutes: 0,
+      pricePerHour: 0,
+      isFallback: true,
+      createdAt: startsAt,
+      updatedAt: endsAt,
+    });
+    expect(parsedRule.success).toBe(true);
+    expect(
+      pricingRuleSchema.safeParse({
+        id: validUuid,
+        businessId: validUuid,
+        hallId: validUuid,
+        dayOfWeek: null,
+        startsAtMinute: 0,
+        endsAtMinute: 1440,
+        durationFromMinutes: 0,
+        pricePerHour: 0,
+        createdAt: startsAt,
+        updatedAt: endsAt,
+      }).success,
+    ).toBe(false);
+  });
+
+  it('reports no uncovered intervals when the fallback rule covers all days', () => {
+    expect(getUncoveredPricingIntervals([fallbackRule])).toEqual([]);
+  });
+
+  it('finds uncovered intervals after narrowing the fallback rule', () => {
+    const narrowedFallback = {
+      dayOfWeek: null,
+      startsAtMinute: 600,
+      endsAtMinute: 1320,
+      durationFromMinutes: 0,
+    };
+    expect(getUncoveredPricingIntervals([narrowedFallback])).toHaveLength(14);
+    expect(getUncoveredPricingIntervals([narrowedFallback]).slice(0, 2)).toEqual([
+      { dayOfWeek: 1, startsAtMinute: 0, endsAtMinute: 600 },
+      { dayOfWeek: 1, startsAtMinute: 1320, endsAtMinute: 1440 },
+    ]);
+  });
+
+  it('merges overlapping day rules and ignores long-booking thresholds for coverage', () => {
+    const rules = [
+      { dayOfWeek: null, startsAtMinute: 0, endsAtMinute: 600, durationFromMinutes: 0 },
+      { dayOfWeek: 1, startsAtMinute: 600, endsAtMinute: 1320, durationFromMinutes: 0 },
+      { dayOfWeek: 1, startsAtMinute: 1320, endsAtMinute: 1440, durationFromMinutes: 0 },
+      { dayOfWeek: 2, startsAtMinute: 0, endsAtMinute: 1440, durationFromMinutes: 180 },
+    ];
+    const uncoveredIntervals = getUncoveredPricingIntervals(rules);
+    expect(uncoveredIntervals.filter((interval) => interval.dayOfWeek === 1)).toEqual([]);
+    expect(uncoveredIntervals.filter((interval) => interval.dayOfWeek === 2)).toEqual([
+      { dayOfWeek: 2, startsAtMinute: 600, endsAtMinute: 1440 },
+    ]);
+    expect(uncoveredIntervals).toHaveLength(6);
   });
 });

@@ -1,5 +1,5 @@
 import { DEFAULT_CLOSING_MINUTE, DEFAULT_OPENING_MINUTE } from '@booking/contracts';
-import { and, eq, isNull } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
 import { getEnv } from '../config/env';
@@ -194,15 +194,7 @@ export async function runSeed(databaseUrl?: string): Promise<SeedResult> {
         const existingBaseRules = await transaction
           .select({ id: pricingRules.id })
           .from(pricingRules)
-          .where(
-            and(
-              eq(pricingRules.hallId, hall.id),
-              isNull(pricingRules.dayOfWeek),
-              eq(pricingRules.startsAtMinute, 0),
-              eq(pricingRules.endsAtMinute, 1440),
-              eq(pricingRules.durationFromMinutes, 0),
-            ),
-          );
+          .where(and(eq(pricingRules.hallId, hall.id), eq(pricingRules.isFallback, true)));
         if (existingBaseRules.length === 0) {
           await transaction.insert(pricingRules).values({
             businessId: business.id,
@@ -212,6 +204,7 @@ export async function runSeed(databaseUrl?: string): Promise<SeedResult> {
             endsAtMinute: 1440,
             durationFromMinutes: 0,
             pricePerHour: demoHall.hourlyRateInKopecks,
+            isFallback: true,
           });
           seedResult.pricingRules += 1;
         }

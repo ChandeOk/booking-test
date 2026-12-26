@@ -244,3 +244,49 @@
   «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
   `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-4): businesses, halls, schedules and onboarding`
   (`83aacf1`).
+
+### 11. Ответы на вопросы по этапу 5 и его реализация (26.12.2026, 10:08–10:28 UTC)
+
+- **Правка пользователя:** «Хорошо. Задавай вопросы и переходи к реализации след этапа». Ответы на
+  вопросы:
+  - fallback-правило — **редактировать можно целиком, удалять нельзя** (`DELETE` →
+    `409 PRICING_RULE_CONFLICT`); для стабильной идентификации добавлены `is_fallback` и частичный
+    unique-индекс `pricing_rules_hall_fallback_unique` (миграция 0004);
+  - округление — **точный итог + остаток в последний сегмент**: `baseAmount = roundHalfUp(Σ
+    pricePerHour × minutes / 60)`, сегменты округляются half-up, копеечный остаток распределяется с
+    конца без отрицательных сумм, `Σ segments[].amount === baseAmount`;
+  - права — **правила тарифов меняют `owner` и `admin`**; публичный quote без авторизации доступен
+    только для активного зала бизнеса по slug (`404 BUSINESS_NOT_FOUND` / `HALL_NOT_FOUND`),
+    админский quote — для любого зала своего бизнеса, включая неактивный;
+  - **ставка `0 ₽/час` разрешена** (`minorUnitsSchema` в create/update-схемах, `allowZero` в
+    `parseRublesToKopecks`);
+  - **quote сразу проверяет длительность и расписание**: `30–1440` минут
+    (`BOOKING_DURATION_OUT_OF_RANGE`), рабочие часы зала (`BOOKING_OUTSIDE_WORKING_HOURS`),
+    кратность границ минуте (`INVALID_TIME_RANGE`), покрытие (`PRICING_RULE_MISSING`).
+- **Что сделано:**
+  - контракты: `pricePerHour ≥ 0`, поле `isFallback` в `pricingRuleSchema`,
+    `getUncoveredPricingIntervals` и `PricingRuleWindow`;
+  - backend: миграция 0004 (`is_fallback`, backfill, частичный unique-индекс), seed и
+    `HallsRepository` создают fallback с `isFallback: true`; модуль `pricing` — доменные
+    `rules.ts` (валидация, конфликты) и `quote.ts` (`validateQuoteInterval`, `roundHalfUpDivide`,
+    `calculateQuote`, выбор правила по специфичности, разбиение по дням и окнам, перенос остатка),
+    `PricingRulesRepository`, `PricingService`, `PricingController` (CRUD правил + админский quote),
+    `PublicPricingController` (`@Public()` публичный quote), `PricingModule`;
+  - frontend: `features/pricing/*` (TanStack Query ключи/мутации/инвалидация, `PricingRuleDialog`,
+    `PricingCalculator`, сообщения ошибок, форматирование), полноценная страница
+    `/admin/$businessId/halls/$hallId/pricing` (список правил, предупреждение о непокрытых
+    интервалах, калькулятор с разбивкой по сегментам), Luxon в `apps/web` (`lib/business-time.ts`),
+    `parseRublesToKopecks` с `allowZero`, футер «Этап 5 из 11»;
+  - тесты: 25 новых в API (итого 128) + 5 в contracts (итого 29): движок расчёта, валидация и
+    конфликты правил, HTTP-сценарии CRUD/quote/fallback/публичного quote, контрактные хелперы;
+  - документация: полная страница `features/pricing` (модель, fallback, конфликты, покрытие,
+    алгоритм, округление, примеры, API, ошибки, frontend), обновления `api-reference`, `index`,
+    `features/index`, `contributing`, `architecture/domain-model`, `features/businesses-and-halls`,
+    `features/onboarding`, `AGENTS.md`;
+  - проверки: lint/typecheck/test/build, Docker Compose (миграция 0004, SQL, curl-котировки и
+    ошибки), headless Chrome + CDP (тарифы, диалог, конфликт, калькулятор, предупреждение о
+    покрытии, редактирование fallback, удаление правила).
+- **Где отражено:** `ROADMAP.md` (этап 5 отмечен завершённым, добавлено уточнение этапа 5 в
+  «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
+  `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-5): pricing rules and quote calculation`
+  (`9c90bc2`).

@@ -36,6 +36,7 @@ interface StoredPricingRule {
   readonly endsAtMinute: number;
   readonly durationFromMinutes: number;
   readonly pricePerHour: number;
+  readonly isFallback: boolean;
 }
 
 class InMemoryBusinessMemberships {
@@ -148,6 +149,7 @@ class InMemoryHallsRepository {
       endsAtMinute: 1440,
       durationFromMinutes: 0,
       pricePerHour: hallInput.baseHourlyRate,
+      isFallback: true,
     });
     return createdHall;
   }
@@ -388,6 +390,7 @@ describe('Halls HTTP flow', () => {
         endsAtMinute: 1440,
         durationFromMinutes: 0,
         pricePerHour: 150_000,
+        isFallback: true,
       },
     ]);
   });

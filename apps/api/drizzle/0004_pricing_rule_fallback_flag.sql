@@ -1,0 +1,3 @@
+ALTER TABLE "pricing_rules" ADD COLUMN "is_fallback" boolean DEFAULT false NOT NULL;--> statement-breakpoint
+UPDATE "pricing_rules" SET "is_fallback" = true WHERE "day_of_week" IS NULL AND "starts_at_minute" = 0 AND "ends_at_minute" = 1440 AND "duration_from_minutes" = 0;--> statement-breakpoint
+CREATE UNIQUE INDEX "pricing_rules_hall_fallback_unique" ON "pricing_rules" USING btree ("hall_id") WHERE "pricing_rules"."is_fallback" = true;

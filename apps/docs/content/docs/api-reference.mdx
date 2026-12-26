@@ -4,7 +4,7 @@ description: Базовый URL, формат ошибок и валидации
 ---
 
 Справочник обновляется по мере реализации этапов. Единые соглашения (ошибки, валидация, request id, OpenAPI)
-работают для всех маршрутов; из эндпоинтов реализованы системные, авторизация (этап 3) и бизнес/залы/расписание (этап 4), остальные — план этапов 5–9. Актуальная схема запросов и
+работают для всех маршрутов; из эндпоинтов реализованы системные, авторизация (этап 3), бизнес/залы/расписание (этап 4) и тарифы/котировка (этап 5), остальные — план этапов 6–9. Актуальная схема запросов и
 ответов доступна в OpenAPI (см. ниже), а типы — в `packages/contracts`.
 
 - **Базовый URL:** `http://localhost:3000/api` (в production — same-origin `/api` через nginx).
@@ -171,16 +171,20 @@ findBooking(
 Подробности — [Бизнес, залы и публичная ссылка](/docs/features/businesses-and-halls),
 [Расписание залов](/docs/features/schedule), [Онбординг](/docs/features/onboarding).
 
-### Тарифы и расчёт стоимости (этап 5)
+### Тарифы и расчёт стоимости (этап 5 — реализовано) [#pricing]
 
-| Метод и путь | Описание |
-| --- | --- |
-| `GET /businesses/:businessId/halls/:hallId/pricing-rules` | правила зала |
-| `POST /businesses/:businessId/halls/:hallId/pricing-rules` | создать правило (`createPricingRuleSchema`) |
-| `PATCH /businesses/:businessId/halls/:hallId/pricing-rules/:ruleId` | изменить правило |
-| `DELETE /businesses/:businessId/halls/:hallId/pricing-rules/:ruleId` | удалить правило |
-| `POST /businesses/:businessId/pricing/quote` | котировка стоимости (`quoteRequestSchema` → `quoteResponseSchema`) |
-| `POST /public/businesses/:slug/pricing/quote` | публичная котировка стоимости |
+| Метод и путь | Успех | Доступ | Описание |
+| --- | --- | --- | --- |
+| `GET /businesses/:businessId/halls/:hallId/pricing-rules` | `200` | участник | правила зала (`PricingRule[]`), включая базовое (`isFallback: true`) |
+| `POST /businesses/:businessId/halls/:hallId/pricing-rules` | `201` | участник | создать правило (`createPricingRuleSchema`, `pricePerHour ≥ 0`); `409 PRICING_RULE_CONFLICT` |
+| `PATCH /businesses/:businessId/halls/:hallId/pricing-rules/:ruleId` | `200` | участник | изменить правило (`updatePricingRuleSchema`); базовое редактировать можно; `422 PRICING_RULE_INVALID`, `409 PRICING_RULE_CONFLICT` |
+| `DELETE /businesses/:businessId/halls/:hallId/pricing-rules/:ruleId` | `204` | участник | удалить пользовательское правило; базовое → `409 PRICING_RULE_CONFLICT` |
+| `POST /businesses/:businessId/pricing/quote` | `200` | участник | котировка стоимости (`quoteRequestSchema` → `quoteResponseSchema`); любой зал бизнеса, включая неактивный |
+| `POST /public/businesses/:slug/pricing/quote` | `200` | публичный | публичная котировка; только активный зал этого бизнеса; `404 BUSINESS_NOT_FOUND` / `HALL_NOT_FOUND` |
+
+Ошибки котировки: `INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`,
+`PRICING_RULE_MISSING`. Алгоритм, округление, конфликты и примеры — на странице
+[Тарифная сетка и расчёт стоимости](/docs/features/pricing).
 
 ### Брони и календарь администратора (этап 6)
 

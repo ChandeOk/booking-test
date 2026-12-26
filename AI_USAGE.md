@@ -264,3 +264,84 @@ repo-скоупинг (реальные guard'ы — в этапе 3); `z.object
 | После создания бизнеса в онбординге кнопка «Перейти в календарь» уводила на `/admin`                                                            | `ensureQueryData` в `beforeLoad` возвращает кэшированную сессию даже после `invalidateQueries` (`revalidateIfStale` по умолчанию выключен), а в кэше ещё не было нового членства | `useCreateBusiness`/`useUpdateBusiness` синхронизируют `['auth', 'session']` через `setQueryData` (`syncSessionMembershipWithBusiness`) и дополнительно инвалидируют запросы |
 | `biome check` падал на вложенных тернарниках в JSX статусов slug и подписи кнопки диалога, на `label` без нативного контрола в `ScheduleEditor` | запрет вложенных тернарников (`style/noNestedTernary`) и a11y-правило `noLabelWithoutControl` для обёрток над UI SDK `Input`                                                     | цепочки заменены на `if/else` и вычисляемые переменные; обёртки времени переведены на `span` + `aria-label` на `Input`                                                       |
 | `mapBusinessRow` не принимал `MemberBusinessRow`                                                                                                | требовался `BusinessRow` с `ownerUserId`                                                                                                                                         | параметр сужен до `Pick<BusinessRow, 'id' \| 'name' \| 'slug' \| 'timezone' \| 'createdAt' \| 'updatedAt'>`                                                                  |
+
+### Этап 5 «Тарифная сетка и расчёт стоимости (3.3)» — завершён 26.12.2026
+
+Согласованные с пользователем решения (запись №11 в `REVS.md`):
+
+- базовое (fallback) правило зала можно редактировать целиком, но нельзя удалить
+  (`DELETE` → `409 PRICING_RULE_CONFLICT`); для стабильной идентификации добавлены колонка
+  `is_fallback` и частичный unique-индекс `pricing_rules_hall_fallback_unique` (миграция 0004);
+- округление: `baseAmount = roundHalfUp(Σ pricePerHour × minutes / 60)`, сегменты округляются
+  half-up, копеечный остаток распределяется с конца (без отрицательных сумм), поэтому
+  `Σ segments[].amount === baseAmount` всегда;
+- правила тарифов меняют `owner` и `admin` (как залы и расписание); публичная котировка
+  `POST /api/public/businesses/:slug/pricing/quote` без авторизации доступна только для активного
+  зала бизнеса по slug, админская — для любого зала своего бизнеса, включая неактивный;
+- ставка `0 ₽/час` разрешена (`minorUnitsSchema` в create/update-схемах, `parseRublesToKopecks` с
+  `allowZero` в web);
+- quote сразу проверяет длительность `30–1440` минут (`BOOKING_DURATION_OUT_OF_RANGE`), рабочие
+  часы зала (`BOOKING_OUTSIDE_WORKING_HOURS`), кратность границ минуте (`INVALID_TIME_RANGE`) и
+  покрытие правилами (`PRICING_RULE_MISSING`).
+
+Что делегировано ИИ:
+
+- контракты: `pricePerHour` → `minorUnitsSchema` (0 допустим), `isFallback` в `pricingRuleSchema`,
+  `PricingRuleWindow`, `uncoveredPricingIntervalSchema`, `getUncoveredPricingIntervals`; тесты
+  контрактов (29);
+- API: миграция `0004_pricing_rule_fallback_flag.sql` (колонка + backfill существующих базовых
+  правил + частичный unique-индекс), `is_fallback` в Drizzle-схеме и seed; `HallsRepository`
+  создаёт fallback с `isFallback: true`; модуль `pricing`:
+  `domain/quote.ts` (`validateQuoteInterval`, `roundHalfUpDivide`, `calculateQuote`,
+  `selectPricingRule`, сбор границ по локальным дням и окнам правил), `domain/rules.ts`
+  (`getPricingRuleValidationIssues`, `assertValidPricingRule`, `findConflictingPricingRule`),
+  `PricingRulesRepository`, `PricingService` (CRUD, конфликты, защита fallback, `quoteForAdmin`,
+  `quoteForPublic`), `PricingController` и `PublicPricingController` (`@Public()`), `PricingModule`;
+  `HallsModule` экспортирует `HallsService`/`HallsRepository`;
+- web: `lib/business-time.ts` (Luxon в web: локальные дата/время ↔ UTC, форматирование интервалов),
+  `lib/money.ts` (`parseRublesToKopecks` с `allowZero`), `features/pricing/*` (`queries.ts`,
+  `pricing-error-messages.ts`, `format.ts`, `pricing-rule-dialog.tsx`, `pricing-calculator.tsx`),
+  полноценная страница `/admin/$businessId/halls/$hallId/pricing` вместо заглушки (список правил,
+  бейдж «Базовый тариф», редактирование/удаление, предупреждение о непокрытых интервалах,
+  калькулятор с разбивкой по сегментам), обновлённые подсказки в навигации и онбординге, футер
+  «Этап 5 из 11»;
+- тесты: `domain/quote.spec.ts` (18 тестов), `pricing.controller.spec.ts` (7 HTTP-сценариев),
+  обновлены `halls.controller.spec.ts` и `contracts.spec.ts`; итого 128 API + 29 contracts + 3 mock;
+- документация: полная страница `features/pricing` (`#model`, `#fallback`, `#validation`,
+  `#conflicts`, `#coverage`, `#algorithm`, `#rounding`, `#examples`, `#api`, `#errors`,
+  `#frontend`), обновления `api-reference` (`#pricing`), `features/index`, `index`,
+  `contributing`, `architecture/domain-model`, `features/businesses-and-halls`,
+  `features/onboarding`, `AGENTS.md`, `ROADMAP.md`.
+
+Что проверялось:
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` — зелёные;
+- Docker Compose (пересобраны `api`, `web`, `docs`; API применил миграцию 0004): SQL-проверка
+  `is_fallback = true` у трёх базовых правил seed и частичного unique-индекса
+  `pricing_rules_hall_fallback_unique`; curl-сценарий владельца Demo Studio — `isFallback: true`
+  в списке правил, `409 PRICING_RULE_CONFLICT` на пересечение «любой день 18–22» с базовым,
+  создание правил понедельника (10–14 `2000 ₽/ч`, 18–22 `1200 ₽/ч`, «любой день от 180 мин»
+  `1200 ₽/ч`), котировка 13:00–19:00 с тремя сегментами (`800000` коп., сумма сегментов равна
+  итогу), порог длительности на 180 мин (`360000` коп.), ошибки `BOOKING_DURATION_OUT_OF_RANGE`,
+  `BOOKING_OUTSIDE_WORKING_HOURS`, `INVALID_TIME_RANGE`, `PRICING_RULE_MISSING` (после сужения
+  окна базового правила), запрет удаления базового правила даже после сужения окна, удаление
+  пользовательских правил и восстановление seed-состояния; публичный quote (200 для активного
+  зала, `404 BUSINESS_NOT_FOUND` для неизвестного slug, `404 HALL_NOT_FOUND` для чужого зала);
+- headless Chrome по CDP: вход владельцем → «Залы» → «Тарифы» зала А: карточка базового правила
+  (`Базовый тариф`, `00:00–24:00`, `1 500 ₽ в час`), заблокированная кнопка «Удалить», первичная
+  котировка `1 500 ₽`; диалог правила — ошибка конфликта по-русски, выбор «Понедельник», создание
+  правила 10:00–14:00 за `2000 ₽/ч`; калькулятор на понедельник 13:00 + 3 часа → `5 000 ₽` и
+  разбивка `13:00–14:00 (2 000 ₽)` + `14:00–16:00 (3 000 ₽)`; редактирование базового правила
+  (окно `11:00–21:00`) → предупреждение «Есть непокрытые интервалы» и сохранение защиты от
+  удаления; восстановление окна `00:00–24:00` → предупреждение исчезает; ошибка калькулятора при
+  времени `22:30` («выходит за рабочие часы зала»); удаление созданного правила;
+- в собранной документации найдены все якоря `features/pricing` и `api-reference#pricing`.
+
+Проблемы, найденные и исправленные в ходе работы:
+
+| Проблема                                                                | Причина                                                                                                                      | Исправление                                                                                                                                                                          |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| После `PATCH` окна базового правила его удалось удалить (`204`)         | признак fallback определялся по форме правила (`dayOfWeek = null`, `00:00–24:00`, порог 0), а пользователь может менять окно | добавлены колонка `is_fallback`, частичный unique-индекс `(hall_id) WHERE is_fallback = true` (миграция 0004 с backfill), поле `isFallback` в контракте и проверка удаления по флагу |
+| Юнит-тест котировки на 20 минут падал с `BOOKING_DURATION_OUT_OF_RANGE` | минимальная длительность quote равна 30 минутам (как у будущей брони), в тесте был выбран недопустимый интервал              | тест переписан на 90 и 40 минут (`150002` и `66667` коп.)                                                                                                                            |
+| Ожидания теста «полный день» были `[720, 720]` минут                    | интервал `00:00–24:00` целиком лежит в одном локальном дне (понедельник) и не пересекает локальную полночь внутри себя       | ожидание исправлено на один сегмент `1440` мин                                                                                                                                       |
+| `pnpm --filter @booking/web add luxon` попросил `pnpm approve`          | pnpm 12 блокирует install-скрипты новых пакетов до подтверждения                                                             | скрипты luxon не требуются (чистый JS), сборка и typecheck прошли без подтверждения                                                                                                  |

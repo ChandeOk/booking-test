@@ -4,7 +4,6 @@ import {
   isoDateTimeSchema,
   minorUnitsSchema,
   minuteOfDaySchema,
-  positiveMinorUnitsSchema,
   promoCodeValueSchema,
   uuidSchema,
 } from './common.js';
@@ -12,7 +11,7 @@ import {
 /**
  * Pricing rule: price per hour for a hall, weekday, time-of-day window and duration tier.
  *
- * @remarks `dayOfWeek = null` means any day; `durationFromMinutes` is the minimum total booking duration for the rule. See {@link http://localhost:3002/docs/features/pricing | Pricing}.
+ * @remarks `dayOfWeek = null` means any day; `durationFromMinutes` is the minimum total booking duration for the rule; `isFallback = true` marks the undeletable base tariff rule created with the hall. See {@link http://localhost:3002/docs/features/pricing | Pricing}.
  */
 export const pricingRuleSchema = z.object({
   id: uuidSchema,
@@ -23,6 +22,7 @@ export const pricingRuleSchema = z.object({
   endsAtMinute: minuteOfDaySchema,
   durationFromMinutes: z.number().int().min(0),
   pricePerHour: minorUnitsSchema,
+  isFallback: z.boolean(),
   createdAt: isoDateTimeSchema,
   updatedAt: isoDateTimeSchema,
 });
@@ -45,7 +45,7 @@ export const createPricingRuleSchema = z
     startsAtMinute: minuteOfDaySchema,
     endsAtMinute: minuteOfDaySchema,
     durationFromMinutes: z.number().int().min(0).max(1440).default(0),
-    pricePerHour: positiveMinorUnitsSchema,
+    pricePerHour: minorUnitsSchema,
   })
   .superRefine((pricingRule, ctx) => {
     if (pricingRule.startsAtMinute >= pricingRule.endsAtMinute) {
@@ -75,7 +75,7 @@ export const updatePricingRuleSchema = z
     startsAtMinute: minuteOfDaySchema.optional(),
     endsAtMinute: minuteOfDaySchema.optional(),
     durationFromMinutes: z.number().int().min(0).max(1440).optional(),
-    pricePerHour: positiveMinorUnitsSchema.optional(),
+    pricePerHour: minorUnitsSchema.optional(),
   })
   .superRefine((pricingRule, ctx) => {
     if (
@@ -168,3 +168,87 @@ export const quoteResponseSchema = z.object({
  * @remarks See {@link http://localhost:3002/docs/features/pricing | Pricing}.
  */
 export type QuoteResponse = z.infer<typeof quoteResponseSchema>;
+
+/**
+ * Subset of pricing rule fields used to analyse day/time coverage and rule specificity.
+ *
+ * @remarks See {@link http://localhost:3002/docs/features/pricing#model | Pricing model}.
+ */
+export type PricingRuleWindow = Pick<
+  PricingRule,
+  'dayOfWeek' | 'startsAtMinute' | 'endsAtMinute' | 'durationFromMinutes'
+>;
+
+/**
+ * Time range of a weekday not covered by any base (threshold 0) pricing rule.
+ *
+ * @remarks Minutes are counted from midnight in the business timezone (`0..1440`); the interval is half-open `[startsAtMinute, endsAtMinute)`. See {@link http://localhost:3002/docs/features/pricing#coverage | Pricing coverage}.
+ */
+export const uncoveredPricingIntervalSchema = z.object({
+  dayOfWeek: dayOfWeekSchema,
+  startsAtMinute: minuteOfDaySchema,
+  endsAtMinute: minuteOfDaySchema,
+});
+
+/**
+ * Time range of a weekday not covered by base pricing rules.
+ *
+ * @remarks See {@link http://localhost:3002/docs/features/pricing#coverage | Pricing coverage}.
+ */
+export type UncoveredPricingInterval = z.infer<typeof uncoveredPricingIntervalSchema>;
+
+/**
+ * Finds weekday intervals not covered by any base pricing rule (threshold `durationFromMinutes = 0`).
+ *
+ * @param pricingRules - All pricing rules of a hall.
+ * @returns Uncovered half-open minute ranges `[startsAtMinute, endsAtMinute)` per weekday (1–7), ordered by day and start minute.
+ * @remarks Rules with a duration threshold above 0 only adjust the price of long bookings and do not cover short ones, so only threshold-0 rules count as coverage. Shared by the admin UI warning and covered by contract tests. See {@link http://localhost:3002/docs/features/pricing#coverage | Pricing coverage}.
+ */
+export function getUncoveredPricingIntervals(
+  pricingRules: readonly PricingRuleWindow[],
+): UncoveredPricingInterval[] {
+  const baseRules = pricingRules.filter(
+    (pricingRule) =>
+      pricingRule.durationFromMinutes === 0 &&
+      pricingRule.startsAtMinute < pricingRule.endsAtMinute,
+  );
+  const uncoveredIntervals: UncoveredPricingInterval[] = [];
+
+  for (let dayOfWeek = 1; dayOfWeek <= 7; dayOfWeek += 1) {
+    const coverageWindows = baseRules
+      .filter(
+        (pricingRule) => pricingRule.dayOfWeek === null || pricingRule.dayOfWeek === dayOfWeek,
+      )
+      .map((pricingRule) => ({
+        startsAtMinute: Math.max(0, pricingRule.startsAtMinute),
+        endsAtMinute: Math.min(1440, pricingRule.endsAtMinute),
+      }))
+      .filter((coverageWindow) => coverageWindow.startsAtMinute < coverageWindow.endsAtMinute)
+      .sort(
+        (leftWindow, rightWindow) =>
+          leftWindow.startsAtMinute - rightWindow.startsAtMinute ||
+          leftWindow.endsAtMinute - rightWindow.endsAtMinute,
+      );
+
+    let coveredUntilMinute = 0;
+    for (const coverageWindow of coverageWindows) {
+      if (coverageWindow.startsAtMinute > coveredUntilMinute) {
+        uncoveredIntervals.push({
+          dayOfWeek,
+          startsAtMinute: coveredUntilMinute,
+          endsAtMinute: coverageWindow.startsAtMinute,
+        });
+      }
+      coveredUntilMinute = Math.max(coveredUntilMinute, coverageWindow.endsAtMinute);
+    }
+    if (coveredUntilMinute < 1440) {
+      uncoveredIntervals.push({
+        dayOfWeek,
+        startsAtMinute: coveredUntilMinute,
+        endsAtMinute: 1440,
+      });
+    }
+  }
+
+  return uncoveredIntervals;
+}

@@ -18,6 +18,7 @@
 - **UI:** стилизация — Tailwind CSS (дизайн-токены, утилитарные классы); интерактивные компоненты (диалоги, поповеры, меню, вкладки, тосты и т.п.) строятся на headless-поведениях UI SDK (`vercel-labs/ui`: `@ui-sdk/core` + `@ui-sdk/react`) и собираются в `apps/web/src/components/ui`. В работу агента добавляется скилл `ui-sdk`.
 - **Дизайн-система:** стиль, палитра, типографика, UX-правила и пре-деливери чек-листы подбираются со скиллом `ui-ux-pro-max` (UI UX Pro Max, https://www.uupm.cc/); итог сохраняется в `design-system/hall-booking/MASTER.md` и переносится в Tailwind `@theme`.
 - **Этап 4 (уточнено в сессии):** в визарде `/onboarding` бизнес создаётся на первом шаге (`POST /api/businesses` сразу после проверки slug), а зал с базовым тарифом и расписание — на финальном шаге; настройки бизнеса (название, slug, таймзона) меняет только `owner` (`admin` → `403 FORBIDDEN`), залы и расписание доступны обоим участникам; имя зала уникально внутри бизнеса без учёта регистра; пользователь может создавать несколько бизнесов.
+- **Этап 5 (уточнено в сессии):** базовое правило зала можно редактировать целиком, но нельзя удалить (`is_fallback` + частичный unique-индекс, `DELETE` → `409 PRICING_RULE_CONFLICT`); `baseAmount = roundHalfUp(точная сумма «копейка × минута» / 60)`, сегменты округляются half-up, копеечный остаток распределяется с конца без отрицательных сумм (`Σ segments[].amount === baseAmount`); правила тарифов меняют `owner` и `admin`; публичная котировка без авторизации работает только для активного зала бизнеса по slug; ставка `0 ₽/час` разрешена; quote сразу проверяет длительность 30–1440 минут, рабочие часы зала и кратность интервала минуте.
 
 ---
 
@@ -325,33 +326,33 @@ flowchart LR
 **Зависит от:** этапа 4.
 **Результат этапа:** настраиваемые правила цен для каждого зала, детерминированный алгоритм расчёта с разбивкой по сегментам, API котировки, редактор тарифов и калькулятор в админке, unit-тесты алгоритма.
 
-- [ ] **Этап 5 завершён**
+- [x] **Этап 5 завершён** (26.12.2026)
 
 ### Backend
 
-- [ ] Миграция `pricing_rules`: `id`, `business_id`, `hall_id`, `day_of_week` (1–7, nullable = любой день), `starts_at_minute`, `ends_at_minute` (0–1440, время суток в таймзоне бизнеса), `duration_from_minutes` (порог тарифного уровня, ≥ 0), `price_per_hour` (целое, копейки), timestamps; индексы по `hall_id`.
-- [ ] CRUD: `GET/POST /api/businesses/:businessId/halls/:hallId/pricing-rules`, `PATCH/DELETE /api/businesses/:businessId/halls/:hallId/pricing-rules/:ruleId`; у каждого зала есть fallback-правило «базовый тариф» (все дни, 00:00–24:00, от 0 минут).
-- [ ] Валидация правил: `starts_at_minute < ends_at_minute`, `price_per_hour ≥ 0`, `duration_from_minutes ≥ 0`; запрет неоднозначных пересечений правил с одинаковой специфичностью (день + порог длительности + время); предупреждение о непокрытых интервалах/днях.
-- [ ] Доменный модуль расчёта (чистые функции):
+- [x] Миграция `pricing_rules`: `id`, `business_id`, `hall_id`, `day_of_week` (1–7, nullable = любой день), `starts_at_minute`, `ends_at_minute` (0–1440, время суток в таймзоне бизнеса), `duration_from_minutes` (порог тарифного уровня, ≥ 0), `price_per_hour` (целое, копейки), timestamps; индексы по `hall_id`.
+- [x] CRUD: `GET/POST /api/businesses/:businessId/halls/:hallId/pricing-rules`, `PATCH/DELETE /api/businesses/:businessId/halls/:hallId/pricing-rules/:ruleId`; у каждого зала есть fallback-правило «базовый тариф» (все дни, 00:00–24:00, от 0 минут).
+- [x] Валидация правил: `starts_at_minute < ends_at_minute`, `price_per_hour ≥ 0`, `duration_from_minutes ≥ 0`; запрет неоднозначных пересечений правил с одинаковой специфичностью (день + порог длительности + время); предупреждение о непокрытых интервалах/днях.
+- [x] Доменный модуль расчёта (чистые функции):
   - разбиение брони `[startsAt, endsAt)` по границам дней и границам тарифных интервалов в таймзоне бизнеса;
   - выбор правила для сегмента: зал совпадает, день недели (специфичный день важнее «любого»), сегмент покрыт окном `[starts_at_minute, ends_at_minute)`, `duration_from_minutes ≤ общая длительность брони`; среди подходящих выбирается правило с максимальным `duration_from_minutes`; если правила нет — ошибка `PRICING_RULE_MISSING`;
   - расчёт: накопление в точных единицах «копейка × минута», итог округляется half-up до копейки (`baseAmount`); результат одинаков для quote и для создания брони.
-- [ ] `POST /api/businesses/:businessId/pricing/quote` и публичный `POST /api/public/businesses/:slug/pricing/quote`: запрос `{ hallId, startsAt, endsAt }`, ответ `{ baseAmount, totalMinutes, segments: [{ from, to, dayOfWeek, pricingRuleId, pricePerHour, minutes, amount }] }`; ошибки `HALL_NOT_FOUND`, `INVALID_TIME_RANGE`, `PRICING_RULE_MISSING`.
+- [x] `POST /api/businesses/:businessId/pricing/quote` и публичный `POST /api/public/businesses/:slug/pricing/quote`: запрос `{ hallId, startsAt, endsAt }`, ответ `{ baseAmount, totalMinutes, segments: [{ from, to, dayOfWeek, pricingRuleId, pricePerHour, minutes, amount }] }`; ошибки `HALL_NOT_FOUND`, `INVALID_TIME_RANGE`, `PRICING_RULE_MISSING`.
 
 ### Frontend
 
-- [ ] `/admin/$businessId/halls/$hallId/pricing`: сетка/таблица правил по дням и интервалам, добавление/редактирование/удаление, подсказки по специфичности, подсветка конфликтов и непокрытых зон.
-- [ ] Калькулятор-превью: зал, дата/время начала и окончания (или длительность) → итог и разбивка по сегментам из quote API.
-- [ ] TanStack Query: ключи, мутации и инвалидация для правил и quote.
+- [x] `/admin/$businessId/halls/$hallId/pricing`: сетка/таблица правил по дням и интервалам, добавление/редактирование/удаление, подсказки по специфичности, подсветка конфликтов и непокрытых зон.
+- [x] Калькулятор-превью: зал, дата/время начала и окончания (или длительность) → итог и разбивка по сегментам из quote API.
+- [x] TanStack Query: ключи, мутации и инвалидация для правил и quote.
 
 ### Тесты
 
-- [ ] Unit-тесты алгоритма (Vitest): несколько тарифных интервалов в одной брони; переход через полночь и смена дня недели; будни/выходные; разные пороги длительности; границы минут; неполный час и округление half-up; fallback-правило; касание границ сегментов; отсутствие правила → `PRICING_RULE_MISSING`; невалидный диапазон → `INVALID_TIME_RANGE`.
+- [x] Unit-тесты алгоритма (Vitest): несколько тарифных интервалов в одной брони; переход через полночь и смена дня недели; будни/выходные; разные пороги длительности; границы минут; неполный час и округление half-up; fallback-правило; касание границ сегментов; отсутствие правила → `PRICING_RULE_MISSING`; невалидный диапазон → `INVALID_TIME_RANGE`.
 
 ### Документация и TSDoc
 
-- [ ] Fumadocs `features/pricing`: модель `pricing_rules`, порядок выбора правила (специфичность), алгоритм разбиения, политика округления, примеры расчёта (включая пересечение интервалов и смену дня), ограничения, коды ошибок.
-- [ ] TSDoc с `{@link http://localhost:3002/docs/features/pricing#algorithm}` у функций расчёта, валидации правил и сервиса котировки.
+- [x] Fumadocs `features/pricing`: модель `pricing_rules`, порядок выбора правила (специфичность), алгоритм разбиения, политика округления, примеры расчёта (включая пересечение интервалов и смену дня), ограничения, коды ошибок.
+- [x] TSDoc с `{@link http://localhost:3002/docs/features/pricing#algorithm}` у функций расчёта, валидации правил и сервиса котировки.
 
 ---
 
