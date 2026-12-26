@@ -47,9 +47,14 @@ function BusinessLayout() {
           </p>
         </div>
         <div className="flex min-w-0 flex-wrap items-center gap-sm">
-          <code className="max-w-full truncate rounded-control bg-muted px-sm py-1.5 text-xs text-foreground">
+          <a
+            href={publicBookingUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="max-w-full truncate rounded-control bg-muted px-sm py-1.5 text-xs font-medium text-primary hover:underline"
+          >
             {publicBookingUrl}
-          </code>
+          </a>
           <CopyButton value={publicBookingUrl} />
         </div>
       </section>

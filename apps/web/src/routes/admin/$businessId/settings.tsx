@@ -174,9 +174,14 @@ function BusinessSettingsPage() {
           <div className="flex flex-wrap items-center justify-between gap-sm rounded-control border border-border bg-background px-md py-3">
             <div className="min-w-0">
               <p className="text-sm font-medium text-foreground">Публичная ссылка</p>
-              <code className="mt-xs block max-w-full truncate text-sm text-muted-foreground">
+              <a
+                href={savedPublicBookingUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-xs block max-w-full truncate text-sm font-medium text-primary hover:underline"
+              >
                 {savedPublicBookingUrl}
-              </code>
+              </a>
             </div>
             <CopyButton value={savedPublicBookingUrl} />
           </div>

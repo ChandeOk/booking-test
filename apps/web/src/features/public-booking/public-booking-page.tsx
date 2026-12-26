@@ -1,0 +1,686 @@
+import type { Booking, FreeInterval, PublicHallDetails } from '@booking/contracts';
+import { Link } from '@tanstack/react-router';
+import { CalendarDays, CheckCircle2, Clock, Users } from 'lucide-react';
+import { type ReactNode, useEffect, useState } from 'react';
+import {
+  Button,
+  buttonClassName,
+  Field,
+  FieldDescription,
+  FieldLabel,
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui';
+import {
+  addLocalDays,
+  formatCalendarDayTitle,
+  formatLocalDateLong,
+  formatLocalIntervalInTimeZone,
+  getLocalDateInTimeZone,
+  getLocalDayRangeUtc,
+  getLocalMinuteOfDay,
+  getTodayDateInTimeZone,
+  isValidLocalDate,
+} from '../../lib/business-time';
+import { formatKopecksAsRubles } from '../../lib/money';
+import { useSession } from '../auth/session';
+import { getBookingErrorMessage } from '../bookings/booking-error-messages';
+import { BOOKING_STATUS_LABELS, formatDurationLabel } from '../bookings/booking-format';
+import { getPricingErrorMessage } from '../pricing/pricing-error-messages';
+import { PublicBookingCheckoutDialog } from './public-booking-checkout-dialog';
+import { usePublicAvailability, usePublicBusiness, usePublicQuote } from './queries';
+
+const SLOT_STEP_MINUTES = 30;
+const MAX_PUBLIC_DURATION_MINUTES = 24 * 60;
+const QUICK_DATE_COUNT = 14;
+
+interface PublicStartOption {
+  readonly startsAt: string;
+  readonly localMinute: number;
+  readonly freeIntervalEndMs: number;
+}
+
+interface ConfirmedPublicBooking {
+  readonly booking: Booking;
+  readonly hallName: string;
+}
+
+/**
+ * Props of {@link PublicBookingPage}.
+ *
+ * @remarks See {@link http://localhost:3002/docs/features/public-booking | Public booking}.
+ */
+export interface PublicBookingPageProps {
+  readonly slug: string;
+}
+
+function buildStartOptions(
+  freeIntervals: readonly FreeInterval[],
+  businessTimeZone: string,
+): PublicStartOption[] {
+  const startOptions: PublicStartOption[] = [];
+  for (const freeInterval of freeIntervals) {
+    const intervalStartMs = new Date(freeInterval.from).getTime();
+    const intervalEndMs = new Date(freeInterval.to).getTime();
+    let cursorMs = intervalStartMs;
+    while (cursorMs + SLOT_STEP_MINUTES * 60_000 <= intervalEndMs) {
+      const startsAt = new Date(cursorMs).toISOString();
+      startOptions.push({
+        startsAt,
+        localMinute: getLocalMinuteOfDay(startsAt, businessTimeZone),
+        freeIntervalEndMs: intervalEndMs,
+      });
+      cursorMs += SLOT_STEP_MINUTES * 60_000;
+    }
+  }
+  return startOptions.sort(
+    (leftOption, rightOption) => leftOption.localMinute - rightOption.localMinute,
+  );
+}
+
+function formatHallWorkingHours(hall: PublicHallDetails): string {
+  const workingDays = hall.schedule.days.filter((scheduleDay) => scheduleDay.isWorking);
+  if (workingDays.length === 0) {
+    return 'Временно не работает';
+  }
+  const firstWorkingDay = workingDays[0];
+  if (firstWorkingDay === undefined) {
+    return 'Временно не работает';
+  }
+  const areHoursIdentical = workingDays.every(
+    (scheduleDay) =>
+      scheduleDay.opensAtMinute === firstWorkingDay.opensAtMinute &&
+      scheduleDay.closesAtMinute === firstWorkingDay.closesAtMinute,
+  );
+  if (!areHoursIdentical) {
+    return 'Разные часы по дням — слоты ниже учитывают расписание';
+  }
+  const daysLabel = workingDays.length === 7 ? 'Ежедневно' : `${workingDays.length} дн. в неделю`;
+  const localMinuteLabel = (minuteOfDay: number) =>
+    `${String(Math.floor(minuteOfDay / 60)).padStart(2, '0')}:${String(minuteOfDay % 60).padStart(2, '0')}`;
+  return `${daysLabel}, ${localMinuteLabel(firstWorkingDay.opensAtMinute)}–${localMinuteLabel(firstWorkingDay.closesAtMinute)}`;
+}
+
+/**
+ * Public booking page for one business slug: hall selection, quick date picker, free 30-minute start slots,
+ * duration selection, automatic public quote, checkout dialog with inline OTP and a success screen.
+ *
+ * @param props - Public business slug from the route.
+ * @returns Mobile-first public booking page.
+ * @remarks Free slots come from `GET /api/public/businesses/:slug/availability`, prices from
+ * `POST /api/public/businesses/:slug/pricing/quote`, and booking creation from
+ * `POST /api/public/businesses/:slug/bookings` (requires a session obtained inline via OTP `0000`).
+ * Unknown slugs are handled by the route `notFoundComponent`. See
+ * {@link http://localhost:3002/docs/features/public-booking#frontend | Public booking frontend}.
+ */
+export function PublicBookingPage({ slug }: PublicBookingPageProps) {
+  const publicBusinessQuery = usePublicBusiness(slug);
+  const sessionQuery = useSession();
+  const authSession = sessionQuery.data ?? null;
+
+  const [selectedHallId, setSelectedHallId] = useState('');
+  const [selectedDate, setSelectedDate] = useState('');
+  const [selectedStartIso, setSelectedStartIso] = useState<string | null>(null);
+  const [selectedDurationOption, setSelectedDurationOption] = useState('60');
+  const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
+  const [confirmedBooking, setConfirmedBooking] = useState<ConfirmedPublicBooking | null>(null);
+
+  const business = publicBusinessQuery.data;
+  const businessTimeZone = business?.timezone ?? 'Europe/Moscow';
+
+  useEffect(() => {
+    if (business === undefined) {
+      return;
+    }
+    if (selectedHallId === '' && business.halls.length > 0) {
+      setSelectedHallId(business.halls[0]?.id ?? '');
+    }
+    if (selectedDate === '') {
+      setSelectedDate(getTodayDateInTimeZone(business.timezone));
+    }
+  }, [business, selectedHallId, selectedDate]);
+
+  const selectedHall = business?.halls.find((hall) => hall.id === selectedHallId) ?? null;
+  const availabilityRange =
+    selectedDate === '' || !isValidLocalDate(selectedDate, businessTimeZone)
+      ? null
+      : getLocalDayRangeUtc(selectedDate, businessTimeZone);
+  const availabilityQuery = usePublicAvailability(slug, selectedHallId, availabilityRange);
+  const freeIntervals =
+    availabilityQuery.data?.halls.find(
+      (hallAvailability) => hallAvailability.hallId === selectedHallId,
+    )?.intervals ?? [];
+  const startOptions = buildStartOptions(freeIntervals, businessTimeZone);
+  const selectedStart =
+    startOptions.find((startOption) => startOption.startsAt === selectedStartIso) ?? null;
+
+  const maxDurationMinutes =
+    selectedStart === null
+      ? 0
+      : Math.min(
+          MAX_PUBLIC_DURATION_MINUTES,
+          Math.floor(
+            (selectedStart.freeIntervalEndMs - new Date(selectedStart.startsAt).getTime()) / 60_000,
+          ),
+        );
+  const durationOptions: { readonly value: string; readonly label: string }[] = [];
+  for (let durationMinutes = 30; durationMinutes <= maxDurationMinutes; durationMinutes += 30) {
+    durationOptions.push({
+      value: String(durationMinutes),
+      label: formatDurationLabel(durationMinutes),
+    });
+  }
+  const activeDurationOption = durationOptions.some(
+    (durationItem) => durationItem.value === selectedDurationOption,
+  )
+    ? selectedDurationOption
+    : (durationOptions[0]?.value ?? '');
+  const quoteInterval =
+    selectedStart === null || activeDurationOption === ''
+      ? null
+      : {
+          startsAt: selectedStart.startsAt,
+          endsAt: new Date(
+            new Date(selectedStart.startsAt).getTime() + Number(activeDurationOption) * 60_000,
+          ).toISOString(),
+        };
+  const quoteQuery = usePublicQuote(slug, selectedHallId, quoteInterval);
+
+  const todayLocalDate = getTodayDateInTimeZone(businessTimeZone);
+  const quickDates = Array.from({ length: QUICK_DATE_COUNT }, (_, dayOffset) =>
+    addLocalDays(todayLocalDate, dayOffset, businessTimeZone),
+  ).filter((date): date is string => date !== null && date !== '');
+
+  function selectHall(hallId: string): void {
+    setSelectedHallId(hallId);
+    setSelectedStartIso(null);
+    setIsCheckoutOpen(false);
+  }
+
+  function selectDate(localDate: string): void {
+    setSelectedDate(localDate);
+    setSelectedStartIso(null);
+    setIsCheckoutOpen(false);
+  }
+
+  let quoteSummaryContent: ReactNode = null;
+  if (quoteQuery.isFetching) {
+    quoteSummaryContent = <p className="mt-xs text-muted-foreground">Считаем стоимость…</p>;
+  } else if (quoteQuery.isError) {
+    quoteSummaryContent = (
+      <p role="alert" className="mt-xs text-destructive">
+        {getPricingErrorMessage(quoteQuery.error)}
+      </p>
+    );
+  } else if (quoteQuery.data !== undefined && quoteInterval !== null) {
+    quoteSummaryContent = (
+      <>
+        <p className="mt-xs text-2xl font-bold text-foreground">
+          {formatKopecksAsRubles(quoteQuery.data.totalAmount)}
+        </p>
+        <p className="mt-xs text-xs text-muted-foreground">
+          {formatLocalIntervalInTimeZone(
+            quoteInterval.startsAt,
+            quoteInterval.endsAt,
+            businessTimeZone,
+          )}{' '}
+          · {formatDurationLabel(quoteQuery.data.totalMinutes)}
+        </p>
+      </>
+    );
+  } else {
+    quoteSummaryContent = (
+      <p className="mt-xs text-muted-foreground">Выберите время и длительность.</p>
+    );
+  }
+
+  if (publicBusinessQuery.isPending) {
+    return (
+      <section className="mx-auto flex w-full max-w-4xl flex-col gap-lg">
+        <p className="text-sm text-muted-foreground">Загружаем страницу бронирования…</p>
+      </section>
+    );
+  }
+
+  if (publicBusinessQuery.isError || business === undefined) {
+    return (
+      <section className="mx-auto flex w-full max-w-xl flex-col gap-md rounded-card border border-border bg-card p-lg text-center shadow-sm">
+        <h1 className="text-xl font-bold text-foreground">Не удалось открыть страницу</h1>
+        <p role="alert" className="text-sm text-destructive">
+          {getBookingErrorMessage(publicBusinessQuery.error)}
+        </p>
+        <div className="flex justify-center gap-sm">
+          <Button
+            variant="secondary"
+            onClick={() => {
+              void publicBusinessQuery.refetch();
+            }}
+          >
+            Повторить
+          </Button>
+          <Link to="/" className={buttonClassName({ variant: 'ghost' })}>
+            На главную
+          </Link>
+        </div>
+      </section>
+    );
+  }
+
+  const headerActions =
+    authSession === null ? (
+      <Link
+        to="/login"
+        search={{ redirect: `/book/${slug}` }}
+        className={buttonClassName({ variant: 'secondary', size: 'sm' })}
+      >
+        Войти
+      </Link>
+    ) : (
+      <Link
+        to="/account/bookings"
+        className={buttonClassName({ variant: 'secondary', size: 'sm' })}
+      >
+        Мои брони
+      </Link>
+    );
+
+  let bookingContent: ReactNode;
+  if (confirmedBooking !== null) {
+    const confirmedLocalDate = getLocalDateInTimeZone(
+      confirmedBooking.booking.startsAt,
+      businessTimeZone,
+    );
+    const confirmedDateLabel = formatLocalDateLong(confirmedLocalDate, businessTimeZone);
+    bookingContent = (
+      <section className="flex flex-col items-start gap-md rounded-card border border-primary/40 bg-card p-lg shadow-sm">
+        <span className="flex size-10 items-center justify-center rounded-full bg-primary/10 text-primary">
+          <CheckCircle2 aria-hidden="true" className="size-6" />
+        </span>
+        <div>
+          <h2 className="text-xl font-bold text-foreground">Бронь подтверждена!</h2>
+          <p className="mt-xs text-sm text-muted-foreground">
+            Мы сохранили бронь в вашем личном кабинете. Администратор зала видит её в календаре.
+          </p>
+        </div>
+        <dl className="grid w-full gap-sm sm:grid-cols-2">
+          <div className="rounded-control border border-border bg-background px-md py-2">
+            <dt className="text-xs text-muted-foreground">Бизнес</dt>
+            <dd className="text-sm font-semibold text-foreground">{business.name}</dd>
+          </div>
+          <div className="rounded-control border border-border bg-background px-md py-2">
+            <dt className="text-xs text-muted-foreground">Зал</dt>
+            <dd className="text-sm font-semibold text-foreground">{confirmedBooking.hallName}</dd>
+          </div>
+          <div className="rounded-control border border-border bg-background px-md py-2">
+            <dt className="text-xs text-muted-foreground">Дата и время</dt>
+            <dd className="text-sm font-semibold text-foreground">
+              {confirmedDateLabel},{' '}
+              {formatLocalIntervalInTimeZone(
+                confirmedBooking.booking.startsAt,
+                confirmedBooking.booking.endsAt,
+                businessTimeZone,
+              )}
+            </dd>
+          </div>
+          <div className="rounded-control border border-border bg-background px-md py-2">
+            <dt className="text-xs text-muted-foreground">Стоимость</dt>
+            <dd className="text-sm font-semibold text-foreground">
+              {formatKopecksAsRubles(confirmedBooking.booking.totalAmount)} ·{' '}
+              {formatDurationLabel(
+                Math.round(
+                  (new Date(confirmedBooking.booking.endsAt).getTime() -
+                    new Date(confirmedBooking.booking.startsAt).getTime()) /
+                    60_000,
+                ),
+              )}
+            </dd>
+          </div>
+          <div className="rounded-control border border-border bg-background px-md py-2">
+            <dt className="text-xs text-muted-foreground">Клиент</dt>
+            <dd className="text-sm font-semibold text-foreground">
+              {confirmedBooking.booking.clientName} · {confirmedBooking.booking.clientPhone}
+            </dd>
+          </div>
+          <div className="rounded-control border border-border bg-background px-md py-2">
+            <dt className="text-xs text-muted-foreground">Статус</dt>
+            <dd className="text-sm font-semibold text-foreground">
+              {BOOKING_STATUS_LABELS[confirmedBooking.booking.status]}
+            </dd>
+          </div>
+        </dl>
+        <div className="flex flex-wrap gap-sm">
+          <Link to="/account/bookings" className={buttonClassName()}>
+            Перейти в личный кабинет
+          </Link>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setConfirmedBooking(null);
+              setSelectedStartIso(null);
+              setIsCheckoutOpen(false);
+            }}
+          >
+            Забронировать ещё
+          </Button>
+        </div>
+      </section>
+    );
+  } else {
+    let slotsContent: ReactNode;
+    if (availabilityQuery.isPending) {
+      slotsContent = <p className="text-sm text-muted-foreground">Загружаем свободное время…</p>;
+    } else if (availabilityQuery.isError) {
+      slotsContent = (
+        <div
+          role="alert"
+          className="rounded-control bg-destructive/10 px-md py-sm text-sm text-destructive"
+        >
+          <p>{getBookingErrorMessage(availabilityQuery.error)}</p>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="mt-sm"
+            onClick={() => {
+              void availabilityQuery.refetch();
+            }}
+          >
+            Повторить
+          </Button>
+        </div>
+      );
+    } else if (startOptions.length === 0) {
+      slotsContent = (
+        <div className="rounded-control border border-dashed border-border bg-background px-md py-md text-sm text-muted-foreground">
+          На выбранную дату нет свободного времени. Выберите другой день или другой зал.
+        </div>
+      );
+    } else {
+      slotsContent = (
+        <div className="flex flex-col gap-md">
+          <fieldset className="flex flex-wrap gap-sm">
+            <legend className="sr-only">Свободное время начала</legend>
+            {startOptions.map((startOption) => {
+              const isSelected = startOption.startsAt === selectedStartIso;
+              const localMinute = startOption.localMinute;
+              const slotLabel = `${String(Math.floor(localMinute / 60)).padStart(2, '0')}:${String(localMinute % 60).padStart(2, '0')}`;
+              return (
+                <button
+                  key={startOption.startsAt}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    setSelectedStartIso(startOption.startsAt);
+                    setIsCheckoutOpen(false);
+                  }}
+                  className={
+                    isSelected
+                      ? 'rounded-control border border-primary bg-primary px-md py-2 text-sm font-semibold text-on-primary shadow-sm transition-colors duration-150'
+                      : 'rounded-control border border-border bg-card px-md py-2 text-sm font-medium text-foreground transition-colors duration-150 hover:border-primary hover:text-primary'
+                  }
+                >
+                  {slotLabel}
+                </button>
+              );
+            })}
+          </fieldset>
+
+          {selectedStart !== null ? (
+            <div className="flex flex-col gap-md rounded-control border border-border bg-background p-md">
+              <div className="grid gap-md sm:grid-cols-2">
+                <Field name="publicDuration">
+                  <FieldLabel>Длительность</FieldLabel>
+                  <Select
+                    items={durationOptions}
+                    value={activeDurationOption}
+                    onValueChange={(nextDuration) => {
+                      if (typeof nextDuration === 'string') {
+                        setSelectedDurationOption(nextDuration);
+                        setIsCheckoutOpen(false);
+                      }
+                    }}
+                  >
+                    <SelectTrigger aria-label="Длительность брони">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {durationOptions.map((durationItem) => (
+                        <SelectItem key={durationItem.value} value={durationItem.value}>
+                          {durationItem.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <FieldDescription>
+                    Доступно до конца свободного интервала:{' '}
+                    {formatDurationLabel(maxDurationMinutes)}.
+                  </FieldDescription>
+                </Field>
+
+                <div className="rounded-control border border-border bg-card px-md py-3 text-sm">
+                  <p className="text-xs font-semibold tracking-wide text-primary uppercase">
+                    Стоимость
+                  </p>
+                  {quoteSummaryContent}
+                </div>
+              </div>
+
+              {quoteQuery.data !== undefined &&
+              quoteQuery.data.segments.length > 0 &&
+              quoteInterval !== null ? (
+                <div>
+                  <p className="text-sm font-medium text-foreground">Разбивка по сегментам</p>
+                  <ul className="mt-xs flex flex-col gap-xs">
+                    {quoteQuery.data.segments.map((quoteSegment) => (
+                      <li
+                        key={`${quoteSegment.from}-${quoteSegment.pricingRuleId}`}
+                        className="flex flex-wrap items-center justify-between gap-x-md gap-y-xs rounded-control border border-border bg-card px-md py-2 text-sm"
+                      >
+                        <span className="font-medium text-foreground">
+                          {formatLocalIntervalInTimeZone(
+                            quoteSegment.from,
+                            quoteSegment.to,
+                            businessTimeZone,
+                          )}
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {quoteSegment.minutes} мин ·{' '}
+                          {formatKopecksAsRubles(quoteSegment.pricePerHour)}/час
+                        </span>
+                        <span className="font-semibold text-foreground">
+                          {formatKopecksAsRubles(quoteSegment.amount)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+
+              {quoteQuery.isError ? null : (
+                <div className="flex justify-end">
+                  <Button
+                    disabled={
+                      quoteQuery.isPending ||
+                      quoteQuery.data === undefined ||
+                      quoteInterval === null ||
+                      sessionQuery.isPending
+                    }
+                    onClick={() => setIsCheckoutOpen(true)}
+                  >
+                    Оформить бронь
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
+      );
+    }
+
+    bookingContent = (
+      <>
+        <section className="flex flex-col gap-md rounded-card border border-border bg-card p-lg shadow-sm">
+          <div className="flex flex-wrap items-start justify-between gap-md">
+            <div>
+              <p className="text-xs font-semibold tracking-wide text-primary uppercase">
+                Онлайн-бронирование
+              </p>
+              <h1 className="mt-xs text-2xl font-bold text-foreground">{business.name}</h1>
+              <p className="mt-xs text-sm text-muted-foreground">
+                Выберите зал, дату и свободное время. Время указано в таймзоне бизнеса (
+                {business.timezone}). Оплата на месте.
+              </p>
+            </div>
+            {headerActions}
+          </div>
+
+          {business.halls.length === 0 ? (
+            <p className="rounded-control border border-dashed border-border bg-background px-md py-md text-sm text-muted-foreground">
+              У этого бизнеса сейчас нет активных залов для бронирования. Попробуйте позже или
+              свяжитесь с администратором.
+            </p>
+          ) : null}
+        </section>
+
+        {business.halls.length > 0 ? (
+          <>
+            <section className="flex flex-col gap-sm">
+              <h2 className="text-lg font-semibold text-foreground">1. Выберите зал</h2>
+              <div className="grid gap-sm sm:grid-cols-2 lg:grid-cols-3">
+                {business.halls.map((hall) => {
+                  const isSelected = hall.id === selectedHallId;
+                  return (
+                    <button
+                      key={hall.id}
+                      type="button"
+                      aria-pressed={isSelected}
+                      onClick={() => selectHall(hall.id)}
+                      className={
+                        isSelected
+                          ? 'flex flex-col gap-xs rounded-card border-2 border-primary bg-card p-md text-left shadow-sm transition-colors duration-150'
+                          : 'flex flex-col gap-xs rounded-card border border-border bg-card p-md text-left transition-colors duration-150 hover:border-primary'
+                      }
+                    >
+                      <span className="flex items-center justify-between gap-sm">
+                        <span className="text-base font-semibold text-foreground">{hall.name}</span>
+                        {isSelected ? (
+                          <span className="rounded-full bg-primary/10 px-sm py-0.5 text-xs font-medium text-primary">
+                            Выбран
+                          </span>
+                        ) : null}
+                      </span>
+                      {hall.description === null ? null : (
+                        <span className="text-sm text-muted-foreground">{hall.description}</span>
+                      )}
+                      <span className="flex flex-wrap items-center gap-sm text-xs text-muted-foreground">
+                        <span className="inline-flex items-center gap-xs">
+                          <Users aria-hidden="true" className="size-3.5" />
+                          {hall.capacity === null
+                            ? 'Вместимость не указана'
+                            : `до ${hall.capacity} чел.`}
+                        </span>
+                        <span className="inline-flex items-center gap-xs">
+                          <Clock aria-hidden="true" className="size-3.5" />
+                          {formatHallWorkingHours(hall)}
+                        </span>
+                      </span>
+                      <span className="text-sm font-semibold text-primary">
+                        от {formatKopecksAsRubles(hall.baseHourlyRate)} / час
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="flex flex-col gap-sm rounded-card border border-border bg-card p-lg shadow-sm">
+              <h2 className="text-lg font-semibold text-foreground">2. Дата и свободное время</h2>
+              <div className="flex flex-col gap-sm sm:flex-row sm:items-end">
+                <Field name="publicDate" className="sm:w-48">
+                  <FieldLabel>Дата</FieldLabel>
+                  <Input
+                    name="publicDate"
+                    type="date"
+                    value={selectedDate}
+                    min={todayLocalDate}
+                    onChange={(event) => {
+                      if (event.target.value !== '') {
+                        selectDate(event.target.value);
+                      }
+                    }}
+                  />
+                </Field>
+                <div className="flex gap-sm overflow-x-auto pb-1">
+                  {quickDates.map((localDate) => {
+                    const isSelected = localDate === selectedDate;
+                    return (
+                      <button
+                        key={localDate}
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => selectDate(localDate)}
+                        className={
+                          isSelected
+                            ? 'shrink-0 rounded-control border border-primary bg-primary px-md py-2 text-sm font-semibold text-on-primary'
+                            : 'shrink-0 rounded-control border border-border bg-background px-md py-2 text-sm font-medium text-foreground transition-colors duration-150 hover:border-primary'
+                        }
+                      >
+                        <span className="inline-flex items-center gap-xs">
+                          <CalendarDays aria-hidden="true" className="size-3.5" />
+                          {formatCalendarDayTitle(localDate, businessTimeZone)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {selectedDate === ''
+                  ? 'Выберите дату'
+                  : formatLocalDateLong(selectedDate, businessTimeZone)}
+                {selectedHall === null ? '' : ` · зал «${selectedHall.name}»`}
+              </p>
+              <div className="mt-sm">{slotsContent}</div>
+            </section>
+          </>
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-lg">
+      {bookingContent}
+
+      {isCheckoutOpen &&
+      selectedHall !== null &&
+      quoteInterval !== null &&
+      quoteQuery.data !== undefined ? (
+        <PublicBookingCheckoutDialog
+          slug={slug}
+          businessName={business.name}
+          hallId={selectedHall.id}
+          hallName={selectedHall.name}
+          businessTimeZone={businessTimeZone}
+          quoteInterval={quoteInterval}
+          quoteTotalAmount={quoteQuery.data.totalAmount}
+          quoteTotalMinutes={quoteQuery.data.totalMinutes}
+          authSession={authSession}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) {
+              setIsCheckoutOpen(false);
+            }
+          }}
+          onBooked={(createdBooking) => {
+            setConfirmedBooking({ booking: createdBooking, hallName: selectedHall.name });
+            setIsCheckoutOpen(false);
+            setSelectedStartIso(null);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}

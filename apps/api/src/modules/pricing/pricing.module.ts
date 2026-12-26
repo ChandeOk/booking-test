@@ -17,6 +17,6 @@ import { PricingRulesRepository } from './pricing-rules.repository';
   imports: [BusinessesModule, HallsModule],
   controllers: [PricingController, PublicPricingController],
   providers: [PricingService, PricingRulesRepository],
-  exports: [PricingService],
+  exports: [PricingService, PricingRulesRepository],
 })
 export class PricingModule {}

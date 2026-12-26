@@ -4,7 +4,7 @@ import { and, asc, eq, gt, lt, ne, sql } from 'drizzle-orm';
 import { isExclusionViolation } from '../../common/database/postgres-error';
 import { DomainError } from '../../common/errors/domain-error';
 import { DatabaseService } from '../../database/database.service';
-import { type BookingRow, bookingEvents, bookings } from '../../database/schema';
+import { type BookingRow, bookingEvents, bookings, businesses, halls } from '../../database/schema';
 
 /**
  * Input of {@link BookingsRepository.createWithEvent}.
@@ -73,6 +73,19 @@ export interface ConfirmedBusyIntervalRow {
   readonly hallId: string;
   readonly startsAt: Date;
   readonly endsAt: Date;
+}
+
+/**
+ * Booking row joined with business and hall names for the client account.
+ *
+ * @remarks See {@link http://localhost:3002/docs/features/client-account#api | Client account API}.
+ */
+export interface ClientBookingJoinedRow {
+  readonly booking: BookingRow;
+  readonly businessName: string;
+  readonly businessSlug: string;
+  readonly timezone: string;
+  readonly hallName: string;
 }
 
 /**
@@ -197,6 +210,79 @@ export class BookingsRepository {
       .from(bookings)
       .where(and(...rangeConditions))
       .orderBy(asc(bookings.startsAt));
+  }
+
+  /**
+   * Lists all bookings of a client user across all businesses with business and hall names.
+   *
+   * @param clientUserId - Authenticated client user id (`bookings.client_user_id`).
+   * @returns Joined booking rows ordered by `startsAt` and `id`; filtering by tab happens in the service.
+   * @remarks Used by `GET /api/me/bookings` and `GET /api/me/bookings/:bookingId`. See {@link http://localhost:3002/docs/features/client-account#api | Client account API}.
+   */
+  async listByClientUserId(clientUserId: string): Promise<ClientBookingJoinedRow[]> {
+    return this.databaseService.db
+      .select({
+        booking: bookings,
+        businessName: businesses.name,
+        businessSlug: businesses.slug,
+        timezone: businesses.timezone,
+        hallName: halls.name,
+      })
+      .from(bookings)
+      .innerJoin(businesses, eq(businesses.id, bookings.businessId))
+      .innerJoin(halls, eq(halls.id, bookings.hallId))
+      .where(eq(bookings.clientUserId, clientUserId))
+      .orderBy(asc(bookings.startsAt), asc(bookings.id));
+  }
+
+  /**
+   * Finds a booking of a client user by id with business and hall names.
+   *
+   * @param clientUserId - Authenticated client user id.
+   * @param bookingId - Booking id.
+   * @returns Joined booking row or `undefined` when the booking does not belong to the user.
+   * @remarks Foreign bookings are hidden behind `404 BOOKING_NOT_FOUND`. See {@link http://localhost:3002/docs/features/client-account#api | Client account API}.
+   */
+  async findClientBookingById(
+    clientUserId: string,
+    bookingId: string,
+  ): Promise<ClientBookingJoinedRow | undefined> {
+    const bookingRows = await this.databaseService.db
+      .select({
+        booking: bookings,
+        businessName: businesses.name,
+        businessSlug: businesses.slug,
+        timezone: businesses.timezone,
+        hallName: halls.name,
+      })
+      .from(bookings)
+      .innerJoin(businesses, eq(businesses.id, bookings.businessId))
+      .innerJoin(halls, eq(halls.id, bookings.hallId))
+      .where(and(eq(bookings.clientUserId, clientUserId), eq(bookings.id, bookingId)))
+      .limit(1);
+
+    return bookingRows[0];
+  }
+
+  /**
+   * Finds an owned booking row by id for client cancellation.
+   *
+   * @param clientUserId - Authenticated client user id.
+   * @param bookingId - Booking id.
+   * @returns Booking row or `undefined` when the booking is missing or belongs to another user.
+   * @remarks See {@link http://localhost:3002/docs/features/client-account#cancel | Client cancellation}.
+   */
+  async findOwnedBookingById(
+    clientUserId: string,
+    bookingId: string,
+  ): Promise<BookingRow | undefined> {
+    const bookingRows = await this.databaseService.db
+      .select()
+      .from(bookings)
+      .where(and(eq(bookings.clientUserId, clientUserId), eq(bookings.id, bookingId)))
+      .limit(1);
+
+    return bookingRows[0];
   }
 
   /**

@@ -21,10 +21,12 @@ import type {
   HallRow,
   HallScheduleRow,
   PricingRuleRow,
+  UserRow,
 } from '../../database/schema';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { BusinessMemberGuard } from '../auth/guards/business-member.guard';
 import { SessionService } from '../auth/session.service';
+import { UsersRepository } from '../auth/users.repository';
 import { BusinessesRepository } from '../businesses/businesses.repository';
 import { HallsRepository } from '../halls/halls.repository';
 import { HallsService } from '../halls/halls.service';
@@ -150,6 +152,36 @@ class InMemoryHallsRepository {
     return this.schedules
       .filter((scheduleRow) => scheduleRow.hallId === hallId)
       .sort((leftRow, rightRow) => leftRow.dayOfWeek - rightRow.dayOfWeek);
+  }
+}
+
+class InMemoryUsersRepository {
+  readonly users: UserRow[] = [];
+
+  seedUser(phone: string): UserRow {
+    const now = new Date();
+    const userRow: UserRow = {
+      id: randomUUID(),
+      phone,
+      name: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.users.push(userRow);
+    return userRow;
+  }
+
+  async findById(userId: string): Promise<UserRow | undefined> {
+    return this.users.find((user) => user.id === userId);
+  }
+
+  async findByPhone(phone: string): Promise<UserRow | undefined> {
+    return this.users.find((user) => user.phone === phone);
+  }
+
+  async findOrCreateByPhone(phone: string): Promise<UserRow> {
+    const existingUser = await this.findByPhone(phone);
+    return existingUser ?? this.seedUser(phone);
   }
 }
 
@@ -417,6 +449,7 @@ describe('Bookings HTTP flow', () => {
   let hallsRepository: InMemoryHallsRepository;
   let pricingRulesRepository: InMemoryPricingRulesRepository;
   let bookingsRepository: InMemoryBookingsRepository;
+  let usersRepository: InMemoryUsersRepository;
   let sessionService: SessionService;
 
   let businessAId: string;
@@ -446,6 +479,7 @@ describe('Bookings HTTP flow', () => {
     hallsRepository = new InMemoryHallsRepository();
     pricingRulesRepository = new InMemoryPricingRulesRepository();
     bookingsRepository = new InMemoryBookingsRepository();
+    usersRepository = new InMemoryUsersRepository();
 
     const moduleRef = await Test.createTestingModule({
       imports: [
@@ -465,6 +499,7 @@ describe('Bookings HTTP flow', () => {
         { provide: HallsRepository, useValue: hallsRepository },
         { provide: PricingRulesRepository, useValue: pricingRulesRepository },
         { provide: BookingsRepository, useValue: bookingsRepository },
+        { provide: UsersRepository, useValue: usersRepository },
         { provide: APP_GUARD, useClass: AuthGuard },
       ],
     }).compile();
@@ -490,6 +525,7 @@ describe('Bookings HTTP flow', () => {
     pricingRulesRepository.rules.length = 0;
     bookingsRepository.bookings.length = 0;
     bookingsRepository.events.length = 0;
+    usersRepository.users.length = 0;
 
     ownerUserId = randomUUID();
     adminUserId = randomUUID();
@@ -694,6 +730,22 @@ describe('Bookings HTTP flow', () => {
     expect(invalidBody.body.details.map((issue: { path: string }) => issue.path)).toEqual(
       expect.arrayContaining(['clientName', 'clientPhone']),
     );
+  });
+
+  it('links an admin booking to an existing user with the same client phone', async () => {
+    const existingUser = usersRepository.seedUser('+79001112233');
+    const linkedResponse = await createBooking(wednesday10To11).expect(201);
+    expect(linkedResponse.body.clientUserId).toBe(existingUser.id);
+    expect(bookingsRepository.events[0]).toMatchObject({
+      payload: { clientUserId: existingUser.id },
+    });
+
+    const unlinkedResponse = await createBooking({
+      startsAt: '2026-12-30T08:00:00.000Z',
+      endsAt: '2026-12-30T09:00:00.000Z',
+      clientPhone: '+79009990000',
+    }).expect(201);
+    expect(unlinkedResponse.body.clientUserId).toBeNull();
   });
 
   it('validates booking duration, working hours, range and pricing coverage', async () => {

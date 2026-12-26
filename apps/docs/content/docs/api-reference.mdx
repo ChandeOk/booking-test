@@ -4,7 +4,7 @@ description: Базовый URL, формат ошибок и валидации
 ---
 
 Справочник обновляется по мере реализации этапов. Единые соглашения (ошибки, валидация, request id, OpenAPI)
-работают для всех маршрутов; из эндпоинтов реализованы системные, авторизация (этап 3), бизнес/залы/расписание (этап 4), тарифы/котировка (этап 5) и брони/доступность (этап 6), остальные — план этапов 7–9. Актуальная схема запросов и
+работают для всех маршрутов; из эндпоинтов реализованы системные, авторизация (этап 3), бизнес/залы/расписание (этап 4), тарифы/котировка (этап 5), брони/доступность (этап 6) и клиентская часть (этап 7), остальные — план этапов 8–9. Актуальная схема запросов и
 ответов доступна в OpenAPI (см. ниже), а типы — в `packages/contracts`.
 
 - **Базовый URL:** `http://localhost:3000/api` (в production — same-origin `/api` через nginx).
@@ -201,16 +201,20 @@ findBooking(
 `PRICING_RULE_MISSING` (422). Правила, статусы, события, доступность — на странице
 [Бронирование и пересечения](/docs/features/booking-rules); UI — [Календарь администратора](/docs/features/admin-calendar).
 
-### Клиентская часть (этап 7)
+### Клиентская часть (этап 7 — реализовано) [#client]
 
-| Метод и путь | Описание |
-| --- | --- |
-| `GET /public/businesses/:slug` | публичная информация о бизнесе и активных залах |
-| `GET /public/businesses/:slug/availability?hallId=&from=&to=` | свободные интервалы зала |
-| `POST /public/businesses/:slug/bookings` | самостоятельная бронь клиента (`createPublicBookingSchema`, нужна сессия) |
-| `GET /me/bookings` | брони клиента во всех компаниях |
-| `GET /me/bookings/:bookingId` | детали своей брони |
-| `POST /me/bookings/:bookingId/cancel` | отмена своей брони до начала |
+| Метод и путь | Успех | Доступ | Описание |
+| --- | --- | --- | --- |
+| `GET /public/businesses/:slug` | `200` | публичный | профиль бизнеса: `{ name, slug, timezone, halls: [{ id, name, description, capacity, baseHourlyRate, schedule }] }` только активных залов; `404 BUSINESS_NOT_FOUND` |
+| `GET /public/businesses/:slug/availability?from=&to=&hallId=` | `200` | публичный | свободные интервалы активных залов (`availabilityQuerySchema` → `availabilityResponseSchema`); неактивный/чужой зал → `404 HALL_NOT_FOUND` |
+| `POST /public/businesses/:slug/pricing/quote` | `200` | публичный | публичная котировка (`quoteRequestSchema` → `quoteResponseSchema`) — реализована в этапе 5 |
+| `POST /public/businesses/:slug/bookings` | `201` | сессия клиента | создать бронь (`createPublicBookingSchema`); телефон из сессии, цена на сервере; `409 BOOKING_SLOT_TAKEN`, `422` ограничений |
+| `GET /me/bookings?filter=upcoming\|past\|cancelled` | `200` | сессия | брони клиента во всех бизнесах с названиями и таймзоной (`ClientBooking[]`), фильтр по умолчанию `upcoming` |
+| `GET /me/bookings/:bookingId` | `200` | сессия | одна своя бронь; чужая → `404 BOOKING_NOT_FOUND` |
+| `POST /me/bookings/:bookingId/cancel` | `200` | сессия | отменить свою `confirmed`-бронь до начала (`cancelBookingSchema`); не `confirmed`/началась → `409 INVALID_STATUS_TRANSITION` |
+
+Поток клиента, инлайн OTP и диалоги — на странице [Публичная страница бронирования](/docs/features/public-booking);
+фильтры, правила отмены и кабинет — [Личный кабинет клиента](/docs/features/client-account).
 
 ### Промокоды (этап 8)
 

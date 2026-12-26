@@ -103,7 +103,8 @@ clientName, clientPhone, promoCode? }`):
    `promoCodeId = null`, `totalAmount = baseAmount`.
 
 Ответ — `201 Created` с сущностью `bookingSchema`. Админ может создать бронь и для неактивного зала
-своего бизнеса (календарь показывает только активные залы, публичное бронирование — этап 7).
+своего бизнеса (календарь показывает только активные залы, публичное бронирование —
+[публичная страница](/docs/features/public-booking#flow)).
 
 ## Перенос [#reschedule]
 
@@ -182,7 +183,8 @@ to`, `hallId` опционален) возвращает `availabilityResponseSc
 Правила меняют оба участника — `owner` и `admin` (`AuthGuard` + `BusinessMemberGuard`). Чужие
 идентификаторы: `404 BUSINESS_NOT_FOUND` (чужой бизнес), `404 HALL_NOT_FOUND`, `404
 BOOKING_NOT_FOUND` (бронь не найдена в бизнесе или невалидный UUID). Публичные маршруты
-клиента (`/api/public/businesses/:slug/...`, `/api/me/bookings`) появятся в этапе 7 и
+клиента (`/api/public/businesses/:slug/...`, `/api/me/bookings`) реализованы в этапе 7
+([публичная страница](/docs/features/public-booking) и [личный кабинет](/docs/features/client-account)) и
 переиспользуют `calculateAvailableSlots`, `findConflictingBooking` и exclusion-ограничение.
 
 ## Ошибки [#errors]
@@ -215,4 +217,4 @@ BOOKING_NOT_FOUND` (бронь не найдена в бизнесе или не
 
 Ограничения прототипа: промокоды и скидки — этап 8 (`discountAmount = 0`); смена статуса на
 `completed`/`no_show` через API не выставляется (доменная модель готова); повторяющихся/серийных
-броней нет; публичное бронирование и личный кабинет клиента — этап 7.
+броней нет; публичное бронирование — [публичная страница](/docs/features/public-booking), личный кабинет — [кабинет клиента](/docs/features/client-account).

@@ -669,15 +669,20 @@ function OnboardingPage() {
           <div className="flex w-full flex-wrap items-center justify-between gap-sm rounded-control border border-border bg-background px-md py-3">
             <div className="min-w-0">
               <p className="text-sm font-medium text-foreground">Публичная ссылка для клиентов</p>
-              <code className="mt-xs block max-w-full truncate text-sm text-muted-foreground">
+              <a
+                href={buildPublicBookingUrl(createdBusiness.slug)}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-xs block max-w-full truncate text-sm font-medium text-primary hover:underline"
+              >
                 {buildPublicBookingUrl(createdBusiness.slug)}
-              </code>
+              </a>
             </div>
             <CopyButton value={buildPublicBookingUrl(createdBusiness.slug)} />
           </div>
 
           <p className="text-sm text-muted-foreground">
-            Календарь бронирований уже доступен: создавайте брони кликов по свободному слоту,
+            Календарь бронирований уже доступен: создавайте брони кликом по свободному слоту,
             переносите и отменяйте их, а также добавляйте новые залы и правила тарифов.
           </p>
 

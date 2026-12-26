@@ -40,6 +40,6 @@ import { UsersRepository } from './users.repository';
     BusinessMemberGuard,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
-  exports: [AuthGuard, BusinessMemberGuard, SessionService],
+  exports: [AuthGuard, BusinessMemberGuard, SessionService, UsersRepository],
 })
 export class AuthModule {}

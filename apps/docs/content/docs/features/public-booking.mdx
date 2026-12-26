@@ -1,24 +1,135 @@
 ---
-title: Публичная страница бронирования и личный кабинет
-description: Самостоятельное бронирование клиентом по ссылке /book/<slug> и личный кабинет (этап 7)
+title: Публичная страница бронирования
+description: Самостоятельное бронирование клиентом по ссылке /book/<slug> — залы, свободное время, цена, инлайн OTP (этап 7)
 ---
 
-Раздел будет наполнен в **этапе 7**. Контракты — `createPublicBookingSchema`, `availabilityQuerySchema`,
-`availabilityResponseSchema`, `quoteRequestSchema`, `quoteResponseSchema`, `publicHallSchema`
-(`packages/contracts`).
+Публичная страница `/book/<slug>` (`apps/web/src/features/public-booking/`) позволяет клиенту без
+пароля увидеть активные залы бизнеса, свободное время, рассчитать цену и забронировать слот после
+подтверждения телефона. Ссылку бизнес копирует из [настроек](/docs/features/businesses-and-halls#settings)
+или [онбординга](/docs/features/onboarding#steps); это тот же адрес вида
+`http://localhost:3001/book/<slug>`.
 
-Планируемое поведение:
+## Поток клиента [#flow]
 
-- публичные эндпоинты без авторизации отдают только активные данные и публичные проекции:
-  `GET /api/public/businesses/:slug` (бизнес, залы, расписание),
-  `GET /api/public/businesses/:slug/availability?hallId=&from=&to=` (свободные интервалы),
-  `POST /api/public/businesses/:slug/pricing/quote` (цена с разбивкой);
-- `POST /api/public/businesses/:slug/bookings` — только для аутентифицированного клиента (cookie
-  сессии); телефон берётся из сессии, цена считается на сервере; при гонке — `409 BOOKING_SLOT_TAKEN`;
-- личный кабинет: `GET /api/me/bookings` (брони во всех компаниях), `GET /api/me/bookings/:bookingId`,
-  `POST /api/me/bookings/:bookingId/cancel` (только своя бронь, только `confirmed` и до начала);
-- UI: `/book/$slug` (зал → дата → свободный интервал → длительность → цена → имя и телефон → OTP
-  `0000` → подтверждение) и `/account/bookings`.
+1. Клиент открывает `/book/<slug>`. Неизвестный slug → `404` (компонент `notFoundComponent` маршрута
+   с текстом «Страница бронирования не найдена»); остальные ошибки загрузки показывают карточку с
+   кнопкой «Повторить».
+2. Видит шапку бизнеса (название, таймзона, «Оплата на месте») и карточки **активных залов**: название,
+   описание, вместимость, рабочие часы по расписанию и «от X ₽/час» по базовой ставке fallback-правила.
+3. Выбирает **дату**: быстрые чипы на 14 дней вперёд от сегодняшнего дня в таймзоне бизнеса или поле
+   `type="date"`.
+4. Для выбранного зала и даты загружаются свободные интервалы
+   (`GET /api/public/businesses/:slug/availability?hallId=&from=&to=`). Из них строятся кнопки
+   **времени начала** с шагом 30 минут (полный 30-минутный слот внутри свободного интервала).
+   Пустое состояние: «На выбранную дату нет свободного времени».
+5. После выбора времени выбирается **длительность** из кратных 30 минутам вариантов до конца
+   свободного интервала (не больше 24 часов). Сразу считается **публичная котировка**
+   (`POST /api/public/businesses/:slug/pricing/quote`): итоговая стоимость, локальный интервал и
+   разбивка по сегментам. Ошибки (`BOOKING_DURATION_OUT_OF_RANGE`, `PRICING_RULE_MISSING` и др.)
+   показываются по-русски, кнопка «Оформить бронь» блокируется.
+6. Кнопка «Оформить бронь» открывает диалог с шагами ([checkout](#checkout)):
+   имя и телефон → инлайн OTP-код `0000` (если клиент не авторизован) → подтверждение с итоговой
+   ценой → `POST /api/public/businesses/:slug/bookings`.
+7. После успеха диалог закрывается, на странице показывается **экран успеха** с деталями брони
+   (бизнес, зал, дата и время в таймзоне бизнеса, длительность, стоимость, клиент, статус
+   «Подтверждена») и кнопками «Перейти в личный кабинет» (`/account/bookings`) и «Забронировать ещё».
 
-Публичные ответы не содержат персональных данных других клиентов (см.
-[Мультитенантность](/docs/architecture/multi-tenancy)).
+Цена всегда считается **на сервере** тем же движком тарифов, что и в админке
+([алгоритм](/docs/features/pricing#algorithm)); клиентская форма не передаёт стоимость. Промокод в
+этапе 7 не отображается и игнорируется (`discountAmount = 0`).
+
+## Инлайн OTP и оформление брони [#checkout]
+
+`PublicBookingCheckoutDialog` (`components/ui` `Dialog` + UI SDK `OtpInput`):
+
+- **Авторизованный клиент** (сессия уже есть) попадает сразу на шаг подтверждения: имя
+  предзаполнено из профиля (можно изменить), телефон берётся из сессии и не редактируется; итоговая
+  цена и интервал показаны на экране. Кнопка «Подтвердить бронь» отправляет
+  `POST /api/public/businesses/:slug/bookings` с `{ hallId, startsAt, endsAt, clientName }`
+  (телефон сервер берёт из сессии).
+- **Неавторизованный клиент**: шаг «Оформление брони» — имя и телефон с маской
+  `+7 (900) 000-00-00` (`formatRussianPhoneInput`, нормализация `normalizePhoneInput`);
+  «Получить код» вызывает `POST /api/auth/otp/request` (тестовый код `0000`, cooldown 60 с — его
+  сообщение показывается под полем). Шаг «Подтвердите телефон» — 4-значный код в UI SDK OTP Input,
+  подсказка «тестовый код — 0000», таймер и кнопка «Отправить код ещё раз», ссылка «Изменить номер».
+  «Подтвердить код» вызывает `POST /api/auth/otp/verify`: сессия (httpOnly-cookie) и кэш
+  `['auth', 'session']` обновляются, **без перехода на `/login` или в онбординг** клиент остаётся
+  на странице и попадает на шаг подтверждения с уже указанным именем и подтверждённым телефоном.
+- **Подтверждение** показывает итоговую стоимость, интервал и длительность; после «Подтвердить
+  бронь» создаётся бронь (`source: 'public'`, `client_user_id` = пользователь сессии,
+  `client_phone` = телефон из сессии, `created_by_user_id: null`) и записывается событие `created`
+  с `actorType: 'client'`.
+- **Обработка `409 BOOKING_SLOT_TAKEN`:** сообщение «Это время уже занято в выбранном зале. Сетка
+  календаря обновлена — выберите другой интервал.» показывается в диалоге; мутация в `onError`
+  инвалидирует публичную доступность, поэтому после закрытия диалога сетка слотов уже актуальна
+  (занятый слот исчез/пересчитан). Аналогично обновляется доступность после успешной брони.
+- Ошибки авторизации (`OTP_INVALID_CODE`, `OTP_EXPIRED`, `OTP_TOO_MANY_ATTEMPTS`,
+  `OTP_RESEND_COOLDOWN`) переводятся `getAuthErrorMessage`, ошибки брони — `getBookingErrorMessage`.
+
+## API [#api]
+
+Публичные маршруты без авторизации (только активные данные и публичные проекции; персональные данные
+других клиентов не возвращаются):
+
+| Метод и путь | Доступ | Описание |
+| --- | --- | --- |
+| `GET /api/public/businesses/:slug` | `@Public()` | профиль бизнеса: `{ name, slug, timezone, halls: [{ id, name, description, capacity, baseHourlyRate, schedule: { days } }] }` только активных залов; `baseHourlyRate` — ставка fallback-правила; неизвестный slug → `404 BUSINESS_NOT_FOUND` |
+| `GET /api/public/businesses/:slug/availability?from=&to=&hallId=` | `@Public()` | свободные интервалы активных залов (`availabilityResponseSchema`); без `hallId` — все активные залы, с `hallId` — только активный зал этого бизнеса (иначе `404 HALL_NOT_FOUND`); подтверждённые брони учитываются, персональные данные не отдаются |
+| `POST /api/public/businesses/:slug/pricing/quote` | `@Public()` | публичная котировка (`quoteRequestSchema` → `quoteResponseSchema`), реализована в этапе 5 |
+| `POST /api/public/businesses/:slug/bookings` | сессия клиента (`AuthGuard`) | создать бронь (`createPublicBookingSchema`: `{ hallId, startsAt, endsAt, clientName, promoCode? }`); телефон — из сессии; цена и проверки — через публичную котировку; `201` → `Booking`; `401` без сессии; `404 BUSINESS_NOT_FOUND` / `HALL_NOT_FOUND` (неактивный или чужой зал); `409 BOOKING_SLOT_TAKEN`; `422 INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING` |
+
+Особенности реализации:
+
+- `BookingsService.getPublicBusiness` отдаёт только активные залы (`isActive`), их недельное
+  расписание (`hallScheduleSchema`) и `baseHourlyRate` из fallback-правил (`listFallbackByBusiness`);
+  внутренние id пользователей, телефоны владельца и правила тарифов не раскрываются.
+- `BookingsService.getPublicAvailability` переиспользует общий расчёт `calculateAvailableSlots`
+  ([доступность](/docs/features/booking-rules#availability)), ограничивая выборку активными залами.
+- `BookingsService.createPublicBooking` проверяет бизнес по slug, активный зал, вызывает
+  `PricingService.quoteForPublic` (длительность, рабочие часы, покрытие тарифами), проверяет
+  пересечения с подтверждёнными бронями и вставляет бронь с событием `created` в одной транзакции;
+  гонка защищена exclusion-ограничением `bookings_hall_no_overlap` → `409 BOOKING_SLOT_TAKEN`.
+- Созданная публичная бронь сразу видна администратору в списке/календаре (одна и та же строка
+  `bookings`), а клиенту — в [личном кабинете](/docs/features/client-account).
+
+Коды ошибок общие с [бронированием](/docs/features/booking-rules#errors) и
+[авторизацией](/docs/features/auth#errors).
+
+## Frontend [#frontend]
+
+- Маршрут `apps/web/src/routes/book/$slug.tsx`: `beforeLoad` через
+  `context.queryClient.ensureQueryData(publicBusinessQueryOptions(slug))` проверяет slug; при
+  `ApiRequestError` с кодом `BUSINESS_NOT_FOUND` бросает `notFound()` и рендерится
+  `notFoundComponent` «Страница бронирования не найдена»; сетевые ошибки не блокируют переход —
+  страница показывает карточку с «Повторить».
+- `PublicBookingPage` (`features/public-booking/public-booking-page.tsx`) — мобильный приоритет:
+  шапка с кнопкой «Войти» (`/login?redirect=/book/<slug>`) или «Мои брони» (если сессия есть),
+  карточки залов `sm:grid-cols-2 lg:grid-cols-3`, горизонтально прокручиваемые чипы дат, сетка кнопок
+  свободного времени, выбор длительности, карточка стоимости и разбивки, пустые состояния и экран
+  успеха.
+- `features/public-booking/queries.ts`: ключи `['public', 'business', slug]`,
+  `['public', 'availability', slug, hallId, from, to]`, `['public', 'quote', slug, hallId, startsAt,
+  endsAt]`; `usePublicBusiness`, `usePublicAvailability`, `usePublicQuote`, `useCreatePublicBooking`
+  (инвалидирует `['public', 'availability', slug]` и `['me', 'bookings']` при успехе и при
+  `409 BOOKING_SLOT_TAKEN`). Котировка без повторов (`retry: false`).
+- Даты и время — в таймзоне бизнеса через Luxon (`lib/business-time.ts`:
+  `getLocalDayRangeUtc`, `buildUtcIntervalFromLocalInput`, `formatLocalDateLong`,
+  `formatCalendarDayTitle` и др.).
+- Все интерактивные элементы собраны на `components/ui` (UI SDK `Dialog`, `OtpInput`, `Select`,
+  `Field`, `Input`, `Button`, `toast`) и Tailwind-токенах.
+
+## Тесты и ограничения
+
+- `apps/api/src/modules/bookings/public-me-bookings.controller.spec.ts` (`@nestjs/testing` +
+  supertest): публичный профиль (только активные залы, расписание, `baseHourlyRate`, без лишних
+  полей; неизвестный slug 404), публичная доступность (активные/неактивные/чужие залы, занятые
+  интервалы), создание публичной брони (401 без сессии, 201 с ценой из quote и событием `created`
+  клиента, `409 BOOKING_SLOT_TAKEN`, касание границ, 422 длительности/рабочим часам, неактивный и
+  чужой зал 404, `promoCode` игнорируется).
+- Переиспользуемые функции доступности (`calculateAvailableSlots`) и котировки (`calculateQuote`)
+  покрыты unit-тестами в `booking-rules.spec.ts` и `quote.spec.ts` (границы, занятые интервалы,
+  несколько сегментов).
+
+Ограничения: промокоды и скидки — этап 8 (`promoCode` игнорируется); онлайн-оплата не подключена
+(оплата на месте); каталога всех бизнесов нет — клиент приходит по ссылке `/book/<slug>`; отмена
+своей брони клиентом выполняется из [личного кабинета](/docs/features/client-account#cancel).

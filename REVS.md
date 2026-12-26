@@ -338,3 +338,53 @@
   «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
   `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-6): admin bookings and calendar`
   (`fc0de06`).
+
+### 13. Ответы на вопросы по этапу 7 и его реализация (26.12.2026, 10:46–11:02 UTC)
+
+- **Правка пользователя:** «отлично. задавай вопросы и переходи к реализации». Ответы на вопросы:
+  - **админские брони связываются с пользователем по телефону**: при создании админской брони
+    ищем пользователя по нормализованному `clientPhone`; если найден — заполняем `client_user_id`,
+    и бронь появляется в `/account/bookings` клиента (он может отменить её до начала), статусы у
+    админа и клиента общие;
+  - **фильтры `/api/me/bookings`**: `upcoming` = `confirmed` и `endsAt > now` (сортировка по
+    `startsAt` asc); `past` = `endsAt <= now` и не `cancelled` (desc); `cancelled` = `status =
+    cancelled` (desc); без параметра — `upcoming`;
+  - **клиентская отмена**: чужая/невалидная бронь → `404 BOOKING_NOT_FOUND`; не `confirmed` или
+    уже началась (`now >= startsAt`) → `409 INVALID_STATUS_TRANSITION`; новые коды ошибок не
+    добавляются;
+  - **публичный `GET /api/public/businesses/:slug`** отдаёт `{ name, slug, timezone, halls: [{ id,
+    name, description, capacity, baseHourlyRate, schedule }] }` только активных залов — базовая
+    ставка fallback-правила включена (подпись «от X ₽/час»), без телефонов владельца, тарифных
+    правил и внутренних id;
+  - **оформление на `/book/$slug`**: выбор зала/даты/слота/длительности и публичный quote — на
+    странице; кнопка «Оформить бронь» открывает диалог UI SDK с шагами «имя и телефон → инлайн
+    OTP (если не авторизован) → подтверждение с итоговой ценой»; после успеха диалог закрывается,
+    на странице — экран успеха с деталями и ссылкой в `/account/bookings`.
+- **Что сделано:**
+  - контракты: `publicBusinessSchema`/`publicHallDetailsSchema`, `clientBookingSchema`,
+    `myBookingsQuerySchema`, `myBookingsFilterSchema`;
+  - backend: `BookingsService` (`getPublicBusiness`, `getPublicAvailability`, `createPublicBooking`,
+    `listMyBookings`, `getMyBooking`, `cancelMyBooking`, общий расчёт доступности, привязка
+    админской брони по телефону), `BookingsRepository` (`listByClientUserId`,
+    `findClientBookingById`, `findOwnedBookingById`), `PricingRulesRepository.listFallbackByBusiness`,
+    доменные `client-rules.ts` (`decideClientCancellation`, `assertClientCanCancelBooking`,
+    `matchesClientBookingFilter`, `sortClientBookings`), `PublicBookingsController`,
+    `MeBookingsController`, экспорт `UsersRepository`/`PricingRulesRepository`;
+  - frontend: `features/public-booking/*` (queries, `PublicBookingPage`, `PublicBookingCheckoutDialog`,
+    маршрут `/book/$slug` с 404-компонентом), `features/client-account/*` (queries,
+    `ClientBookingsPage`, `ClientCancelBookingDialog`), маршрут `/account/bookings`, редирект
+    `/account` → `/account/bookings`, обновлённая навигация, кликабельные публичные ссылки в
+    настройках/шапке бизнеса/онбординге, футер «Этап 7 из 11»;
+  - тесты: 13 новых в API (итого 173) + 3 в contracts (итого 34): правила клиентской отмены,
+    фильтры и сортировка, публичные эндпоинты, `/api/me/bookings`, привязка по телефону;
+  - документация: полные `features/public-booking` и `features/client-account`, обновления
+    `api-reference` (`#client`), `features/index`, `meta.json`, `index`, `contributing`,
+    `features/booking-rules`, `features/onboarding`, `features/businesses-and-halls`, `AGENTS.md`;
+  - проверки: lint/typecheck/test/build, Docker Compose (curl-сценарий публичной брони, привязки
+    админской брони, отмены, событий и доступности, SQL), headless Chrome + CDP (404, публичная
+    страница с инлайн OTP, экран успеха, личный кабинет, отмена, фильтры, авторизованный checkout
+    без OTP).
+- **Где отражено:** `ROADMAP.md` (этап 7 отмечен завершённым, добавлено уточнение этапа 7 в
+  «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
+  `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-7): public booking page and client account`
+  (`<stage-7-commit>`).

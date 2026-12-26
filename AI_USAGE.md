@@ -438,3 +438,93 @@ repo-скоупинг (реальные guard'ы — в этапе 3); `z.object
 | `useEffect` в `BookingCancelDialog` с зависимостью `booking.id` ловил `useExhaustiveDependencies`         | в эффекте не используется `booking.id`, диалог монтируется заново на каждую бронь                                                                                   | зависимость сокращена до `[open]`                                                                                                                       |
 | Юнит-тесты падали на хелпере `moscowUtc` и `findConflictingBooking`                                       | ручная арифметика часов давала невалидные даты для полуночи; в кандидате не был указан `hallId`; `createBooking` в HTTP-спеке был `async` и ломал цепочку supertest | хелпер переведён на Luxon, в кандидат добавлен `hallId`, `createBooking` стал синхронным, фейк БД обёрнут в `{ db: { transaction } }`                   |
 | Проверка exclusion-ограничения через SQL сначала «прошла» (`INSERT 0 1`)                                  | к моменту вставки подтверждённых броней в этом зале не осталось (первая перенесена, вторая отменена)                                                                | повторено на интервале перенесённой confirmed-брони — PostgreSQL вернул `23P01 bookings_hall_no_overlap`; тестовые данные удалены                       |
+
+### Этап 7 «Клиентская часть: публичная страница и личный кабинет (3.4)» — завершён 26.12.2026
+
+Согласованные с пользователем решения (запись №13 в `REVS.md`):
+
+- админские брони связываются с пользователем по `clientPhone` (`UsersRepository.findByPhone`):
+  если пользователь найден, `client_user_id` заполняется, и бронь появляется в его личном
+  кабинете (клиент может отменить её до начала); иначе `client_user_id = null`;
+- фильтры `/api/me/bookings`: `upcoming` = `confirmed` и `endsAt > now` (asc), `past` = `endsAt <=
+  now` и не `cancelled` (desc), `cancelled` = `cancelled` (desc); фильтр по умолчанию — `upcoming`;
+- клиентская отмена: чужая/невалидная бронь → `404 BOOKING_NOT_FOUND`, не `confirmed` или уже
+  началась (`now >= startsAt`) → `409 INVALID_STATUS_TRANSITION`;
+- публичный `GET /api/public/businesses/:slug` отдаёт `{ name, slug, timezone, halls: [{ id, name,
+  description, capacity, baseHourlyRate, schedule }] }` только активных залов (базовая ставка
+  fallback-правила включена для подписи «от X ₽/час»);
+- на `/book/$slug`: выбор зала, даты, свободного слота, длительности и цены — на странице; кнопка
+  «Оформить бронь» открывает диалог с шагами «имя и телефон → инлайн OTP (если не авторизован) →
+  подтверждение с итоговой ценой»; после успеха диалог закрывается и на странице показывается
+  экран успеха с деталями и ссылкой в `/account/bookings`.
+
+Что делегировано ИИ:
+
+- контракты: `packages/contracts/src/public.ts` (`publicHallDetailsSchema`, `publicBusinessSchema`),
+  `clientBookingSchema`, `myBookingsQuerySchema`, `myBookingsFilterSchema`; тесты контрактов (34);
+- API: `BookingsService` — `getPublicBusiness`, `getPublicAvailability`, `createPublicBooking`,
+  `listMyBookings`, `getMyBooking`, `cancelMyBooking`, общий `calculateAvailabilityForHalls`,
+  привязка админской брони по телефону; `BookingsRepository.listByClientUserId`,
+  `findClientBookingById`, `findOwnedBookingById`; `PricingRulesRepository.listFallbackByBusiness`;
+  `bookings/domain/client-rules.ts` (`decideClientCancellation`, `assertClientCanCancelBooking`,
+  `matchesClientBookingFilter`, `sortClientBookings`); `PublicBookingsController` (`GET /`,
+  `GET /availability`, `POST /bookings`), `MeBookingsController` (`GET /`, `GET /:bookingId`,
+  `POST /:bookingId/cancel`); `AuthModule` экспортирует `UsersRepository`, `PricingModule` —
+  `PricingRulesRepository`;
+- web: `features/public-booking/*` (`queries.ts` — публичные ключи, availability, quote, мутация
+  брони с инвалидацией при успехе и 409; `PublicBookingCheckoutDialog` — шаги «данные → инлайн OTP
+  с OtpInput → подтверждение», маска и нормализация телефона, `getAuthErrorMessage` /
+  `getBookingErrorMessage`; `PublicBookingPage` — карточки залов с «от X ₽/час», чипы дат на 14
+  дней + `input type=date`, кнопки слотов 30 мин из свободных интервалов, длительность с учётом
+  конца свободного интервала, публичный quote с разбивкой, диалог, экран успеха); маршрут
+  `routes/book/$slug.tsx` с `beforeLoad` (404 → `notFound()`) и `notFoundComponent`;
+  `features/client-account/*` (`queries.ts` — `useMyBookings`, `useMyBooking`, `useCancelMyBooking`;
+  `ClientBookingsPage` — фильтры «Предстоящие / Прошедшие / Отменённые», карточки в таймзоне
+  бизнеса, кнопка «Обновить», ссылки «Забронировать ещё»; `ClientCancelBookingDialog` —
+  подтверждение с причиной); маршрут `routes/account/bookings.tsx`, редирект `/account` →
+  `/account/bookings`, обновлённая навигация кабинета; кликабельные публичные ссылки в настройках,
+  шапке бизнеса и онбординге; футер «Этап 7 из 11»;
+- тесты: `bookings/domain/client-rules.spec.ts` (8), `public-me-bookings.controller.spec.ts` (6),
+  расширен `bookings.controller.spec.ts` (привязка по телефону), контракты (+3); итого 173 API +
+  34 contracts + 3 mock = 210;
+- документация: полные страницы `features/public-booking` (`#flow`, `#checkout`, `#api`,
+  `#frontend`) и `features/client-account` (`#api`, `#filters`, `#cancel`, `#linking`,
+  `#frontend`), обновления `api-reference` (`#client`), `features/index`, `meta.json`, `index`,
+  `contributing`, `features/booking-rules`, `features/onboarding`,
+  `features/businesses-and-halls`, `AGENTS.md`, `ROADMAP.md`.
+
+Что проверялось:
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` — зелёные;
+- Docker Compose (пересобраны `api`, `web`, `docs`, `mock-external`): curl-сценарий — публичный
+  профиль Demo Studio (3 активных зала, `baseHourlyRate` 150000/120000/90000, 7 дней расписания,
+  без `ownerUserId`), `404 BUSINESS_NOT_FOUND` для неизвестного slug, публичная доступность,
+  `401` на `/api/me/bookings` без сессии; вход нового клиента `+79005550701`; публичная бронь
+  (201, `source: public`, `clientUserId`, `clientPhone` из сессии, `promoCode` игнорируется) →
+  `me/bookings?filter=upcoming` и `GET /:id`; админская бронь на телефон клиента получила
+  `clientUserId` и появилась в `upcoming` клиента; клиент отменил обе брони (200, `version: 2`,
+  события `cancelled` с `actorType: client`, `cancelledBy: client`, причина), повторная отмена →
+  `409 INVALID_STATUS_TRANSITION`; слоты снова свободны в публичной доступности, админский список
+  видит те же две брони со статусом `cancelled`; seed-состояние восстановлено;
+- headless Chrome по CDP: `/book/no-such-studio-xyz` → 404 «Страница бронирования не найдена»;
+  `/book/demo-studio` анонимно — карточки залов с «от X ₽/час», 24 слота, выбор зала Б и даты
+  27.12, слот 13:00 → «1 200 ₽», длительность 2 ч → «2 400 ₽» с разбивкой; диалог: шаг «Оформление
+  брони» (маска `+7 (900) 555-08-01`) → «Подтвердите телефон» (OTP `0000`) → «Подтверждение брони»
+  («Итого 2 400 ₽») → экран «Бронь подтверждена!» с деталями и ссылкой `/account/bookings`;
+  в кабинете — карточка «Demo Studio / Зал Б / Подтверждена / 13:00–15:00 / 2 ч / 2 400 ₽ /
+  Клиент», отмена через диалог с причиной → вкладка «Предстоящие» пуста, во вкладке «Отменённые»
+  карточка статуса «Отменена», «Прошедшие» пуста, слот снова свободен в публичной доступности;
+  повторный заход на `/book/demo-studio` уже авторизованным клиентом — диалог сразу открывается на
+  шаге «Подтверждение брони» с подтверждённым телефоном (без OTP);
+- в собранной документации найдены все якоря `public-booking`, `client-account`,
+  `api-reference#client`.
+
+Проблемы, найденные и исправленные в ходе работы:
+
+| Проблема                                                                                                         | Причина                                                                                                | Исправление                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| В `BookingsService` не импортировался `RescheduleBookingInput` после переписывания сервиса                       | пропущен тип при добавлении новых методов                                                              | импорт добавлен, пойман `typecheck`                                                                                                                    |
+| Импорт `formatDurationLabel` из `booking-error-messages` в диалоге оформления                                    | файл функции — `booking-format.ts`                                                                     | импорт исправлен                                                                                                                                       |
+| `biome check`: вложенный тернарник в блоке стоимости публичной страницы, `let` без типа, `role="group"` на `div` | запрет `noNestedTernary`, `noImplicitAnyLet`, `useSemanticElements`                                    | блок стоимости вынесен в `quoteSummaryContent` с `if/else`, добавлены аннотации `ReactNode`, группа слотов переведена на `fieldset` + `legend.sr-only` |
+| Повторный импорт `createDefaultHallSchedule` в `contracts.spec.ts`                                               | добавлен при расширении тестов контрактов                                                              | дубликат удалён                                                                                                                                        |
+| Проверка UI в CDP не находила «Онлайн-бронирование» и вариант «2 часа»                                           | `innerText` возвращает текст в верхнем регистре при CSS `uppercase`; подпись длительности в UI — «2 ч» | исправлены селекторы тестового сценария                                                                                                                |

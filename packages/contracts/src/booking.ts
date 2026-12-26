@@ -107,6 +107,36 @@ export const cancelBookingSchema = z.object({
 export type CancelBookingInput = z.infer<typeof cancelBookingSchema>;
 
 /**
+ * Client booking list filter: `upcoming` (`confirmed` and `endsAt > now`), `past` (`endsAt <= now`, not cancelled), `cancelled` (`status = cancelled`).
+ *
+ * @remarks See {@link http://localhost:3002/docs/features/client-account#filters | Client account}.
+ */
+export const myBookingsFilterSchema = z.enum(['upcoming', 'past', 'cancelled']);
+
+/**
+ * Client booking list filter.
+ *
+ * @remarks See {@link http://localhost:3002/docs/features/client-account#filters | Client account}.
+ */
+export type MyBookingsFilter = z.infer<typeof myBookingsFilterSchema>;
+
+/**
+ * Query parameters of `GET /api/me/bookings`: optional filter, defaults to `upcoming` on the server.
+ *
+ * @remarks See {@link http://localhost:3002/docs/features/client-account#filters | Client account}.
+ */
+export const myBookingsQuerySchema = z.object({
+  filter: myBookingsFilterSchema.optional(),
+});
+
+/**
+ * Query parameters of `GET /api/me/bookings`.
+ *
+ * @remarks See {@link http://localhost:3002/docs/features/client-account#filters | Client account}.
+ */
+export type MyBookingsQuery = z.infer<typeof myBookingsQuerySchema>;
+
+/**
  * Booking entity.
  *
  * @remarks The interval is half-open `[startsAt, endsAt)`; only `confirmed` bookings occupy a slot. See {@link http://localhost:3002/docs/features/booking-rules | Booking rules}.
@@ -296,3 +326,22 @@ export const bookingDurationMinutesSchema = z
   .int()
   .min(MIN_BOOKING_DURATION_MINUTES)
   .max(MAX_BOOKING_DURATION_MINUTES);
+
+/**
+ * Booking enriched with business and hall names for the client account (`/api/me/bookings`).
+ *
+ * @remarks Shows bookings across all businesses; `timezone` is the business timezone used to render `startsAt`/`endsAt`. See {@link http://localhost:3002/docs/features/client-account | Client account}.
+ */
+export const clientBookingSchema = bookingSchema.extend({
+  businessName: z.string(),
+  businessSlug: z.string(),
+  hallName: z.string(),
+  timezone: z.string(),
+});
+
+/**
+ * Booking with business and hall names.
+ *
+ * @remarks See {@link http://localhost:3002/docs/features/client-account | Client account}.
+ */
+export type ClientBooking = z.infer<typeof clientBookingSchema>;

@@ -1,0 +1,110 @@
+---
+title: Личный кабинет клиента
+description: Брони клиента во всех компаниях, фильтры «Предстоящие / Прошедшие / Отменённые», отмена своей брони до начала (этап 7)
+---
+
+Личный кабинет клиента — страница `/account/bookings`
+(`apps/web/src/features/client-account/`): пользователь видит свои брони во всех компаниях, в
+которых бронировал, переключает фильтры и отменяет предстоящие брони. Администратор и клиент видят
+одни и те же строки `bookings` и их статусы.
+
+## API [#api]
+
+Все маршруты под `/api/me/bookings` защищены глобальным `AuthGuard` (нужна cookie-сессия, без неё
+`401 UNAUTHORIZED`) и скоупятся по `client_user_id = request.actor.userId`.
+
+| Метод и путь | Успех | Описание |
+| --- | --- | --- |
+| `GET /api/me/bookings?filter=upcoming\|past\|cancelled` | `200` | брони текущего клиента во всех компаниях (`ClientBooking[]`): поля `bookingSchema` + `businessName`, `businessSlug`, `hallName`, `timezone`; `filter` опционален (по умолчанию `upcoming`), неизвестное значение → `400 VALIDATION_FAILED` |
+| `GET /api/me/bookings/:bookingId` | `200` | одна своя бронь (`ClientBooking`); чужая, отсутствующая или невалидный UUID → `404 BOOKING_NOT_FOUND` |
+| `POST /api/me/bookings/:bookingId/cancel` | `200` | отменить свою `confirmed`-бронь до начала (`cancelBookingSchema`: `{ reason? }`); возвращает отменённую `ClientBooking`; чужая → `404 BOOKING_NOT_FOUND`; не `confirmed` или уже началась → `409 INVALID_STATUS_TRANSITION` |
+
+Контракты — `clientBookingSchema`, `myBookingsQuerySchema`, `myBookingsFilterSchema` в
+`packages/contracts/src/booking.ts`. Репозиторий выбирает брони клиента с join к `businesses`
+(название, slug, таймзона) и `halls` (название) — `BookingsRepository.listByClientUserId`,
+`findClientBookingById`, `findOwnedBookingById`. Данные другого клиента недоступны: запросы всегда
+содержат `bookings.client_user_id = userId`, а `findClientBookingById`/`findOwnedBookingById` при
+отсутствии строки возвращают `404 BOOKING_NOT_FOUND` (существование чужой брони не раскрывается).
+
+## Фильтры и сортировка [#filters]
+
+Чистые функции `matchesClientBookingFilter` и `sortClientBookings`
+(`apps/api/src/modules/bookings/domain/client-rules.ts`):
+
+| `filter` | Условие | Сортировка |
+| --- | --- | --- |
+| `upcoming` (по умолчанию) | `status = confirmed` **и** `endsAt > now` (идущая сейчас бронь ещё предстоящая) | по `startsAt` по возрастанию (ближайшие первыми) |
+| `past` | `endsAt <= now` и `status != cancelled` (`confirmed` с прошедшим окончанием, `completed`, `no_show`) | по `startsAt` по убыванию (недавние первыми) |
+| `cancelled` | `status = cancelled` (независимо от даты) | по `startsAt` по убыванию |
+
+Граница `endsAt == now` уже считается прошедшей (`past`), но не `upcoming`. Отменённая бронь
+попадает только во вкладку `cancelled` (и не дублируется в `past`). При равных `startsAt` порядок
+детерминируется по `createdAt` и `id`.
+
+## Отмена клиентом [#cancel]
+
+Правило вынесено в чистые функции `decideClientCancellation` и `assertClientCanCancelBooking`:
+
+- отменить можно только **свою** бронь (`clientUserId === actor.userId`), иначе
+  `404 BOOKING_NOT_FOUND`;
+- только в статусе **`confirmed`**; `cancelled`, `completed`, `no_show` →
+  `409 INVALID_STATUS_TRANSITION` («Only confirmed bookings can be cancelled»);
+- только **до начала**: `now < startsAt`; при `now >= startsAt` →
+  `409 INVALID_STATUS_TRANSITION` («Booking can be cancelled only before it starts»).
+
+Порядок проверок: владелец → статус → время начала. При успехе `BookingsRepository.cancelWithEvent`
+в одной транзакции выставляет `status = 'cancelled'`, `cancelledAt`, `version + 1` и пишет событие
+`cancelled` с `actorType: 'client'`, `actorUserId` и `payload { reason, previousStatus, status,
+cancelledAt, cancelledBy: 'client' }`. Слот сразу освобождается: `availability` и проверка
+пересечений учитывают только `confirmed`, поэтому клиент или другой пользователь может снова
+забронировать это время (в админском календаре бронь исчезает, в списке админа остаётся со статусом
+`cancelled`).
+
+## Админские брони и привязка по телефону [#linking]
+
+С этапа 7 при создании админской брони (`POST /api/businesses/:businessId/bookings`) сервис ищет
+пользователя по `clientPhone` (`UsersRepository.findByPhone`, телефон в контракте уже нормализован
+`+7XXXXXXXXXX`): если пользователь существует, `client_user_id` заполняется, и бронь появляется в
+его личном кабинете (клиент может отменить её до начала). Если пользователя с таким телефоном нет —
+`client_user_id = null`, бронь остаётся только в админке. В событии `created` админской брони
+дополнительно фиксируется `clientUserId`. Публичные брони всегда создаются с `client_user_id`
+текущего клиента и `created_by_user_id = null`.
+
+## Frontend [#frontend]
+
+- Маршрут `/account/bookings` (`apps/web/src/routes/account/bookings.tsx`) вложен в layout
+  `/account` (`routes/account.tsx`): `beforeLoad` проверяет сессию через
+  `ensureQueryData(sessionQueryOptions())` и без неё уводит на
+  `/login?redirect=/account/bookings`. `/account` (index) редиректит на `/account/bookings`.
+- `ClientBookingsPage` (`features/client-account/client-bookings-page.tsx`): заголовок «Мои брони»,
+  переключатель фильтров на `Button` (`aria-pressed`) «Предстоящие / Прошедшие / Отменённые»,
+  кнопка «Обновить», состояния загрузки/ошибки/пустоты (свой текст для каждой вкладки).
+- Карточка брони: название бизнеса, зал, дата (длинный русский формат в таймзоне **бизнеса** —
+  `booking.timezone`), время начала и окончания, длительность (`formatDurationLabel`), стоимость
+  (`formatKopecksAsRubles(totalAmount)`), источник (`Админ` / `Клиент` / `Интеграция`), бейдж
+  статуса (`BOOKING_STATUS_LABELS`). Ссылка «Забронировать ещё» ведёт на `/book/<businessSlug>`.
+- Кнопка «Отменить» показывается только для `confirmed`-брони, которая ещё не началась
+  (`startsAt > now`); она открывает `ClientCancelBookingDialog` (`Dialog` UI SDK): подтверждение с
+  описанием брони, необязательная причина (до 500 символов, уходит в событие отмены), кнопка
+  «Отменить бронь» (`destructive`). Ошибка сервера показывается в диалоге
+  (`getBookingErrorMessage`), успех — тост «Бронь отменена» и обновление списка.
+- `features/client-account/queries.ts`: ключи `['me', 'bookings', filter]` и
+  `['me', 'bookings', 'detail', bookingId]`; `useMyBookings`, `useMyBooking`,
+  `useCancelMyBooking` — после отмены инвалидируются `['me', 'bookings']`,
+  `['public', 'availability']` и `['businesses']` (чтобы освободившийся слот сразу был доступен на
+  публичной странице и в админке).
+
+## Тесты
+
+- `apps/api/src/modules/bookings/domain/client-rules.spec.ts`: правила клиентской отмены (своя/чужая
+  бронь, `confirmed`/`cancelled`/`completed`/`no_show`, до начала, ровно в момент начала, за
+  миллисекунду до, коды `BOOKING_NOT_FOUND` и `INVALID_STATUS_TRANSITION`); фильтры `upcoming`
+  (включая идущую бронь и границу `endsAt == now`), `past`, `cancelled`; сортировка по вкладкам и
+  детерминированные tie-break'и.
+- `apps/api/src/modules/bookings/public-me-bookings.controller.spec.ts`: `/api/me/bookings` без
+  сессии `401`, выборка по всем бизнесам с названиями и таймзонами, все три фильтра и порядок,
+  невалидный фильтр `400`, `GET /:bookingId` (своя/чужая/невалидный id), отмена своей брони
+  (`200`, событие `client`, освобождение слота и повторная запись другим клиентом), повторная отмена
+  и отмена начавшейся/завершённой брони `409`, чужая бронь `404`.
+- `apps/api/src/modules/bookings/bookings.controller.spec.ts`: привязка админской брони к
+  пользователю по телефону (`clientUserId` и `payload.clientUserId`).

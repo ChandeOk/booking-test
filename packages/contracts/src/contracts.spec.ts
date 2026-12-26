@@ -5,6 +5,7 @@ import {
   bookingStatusSchema,
   bookingsListQuerySchema,
   businessSlugSchema,
+  clientBookingSchema,
   createAdminBookingSchema,
   createDefaultHallSchedule,
   createPricingRuleSchema,
@@ -14,11 +15,13 @@ import {
   getUncoveredPricingIntervals,
   hallScheduleSchema,
   isReservedBusinessSlug,
+  myBookingsQuerySchema,
   normalizeBusinessSlug,
   normalizePhoneInput,
   phoneSchema,
   pricingRuleSchema,
   promoCodeValueSchema,
+  publicBusinessSchema,
   quoteRequestSchema,
   RESERVED_BUSINESS_SLUGS,
   requestOtpSchema,
@@ -406,5 +409,63 @@ describe('bookings list query contract', () => {
   it('rejects an empty or inverted range', () => {
     expect(bookingsListQuerySchema.safeParse({ from: startsAt, to: startsAt }).success).toBe(false);
     expect(bookingsListQuerySchema.safeParse({ from: endsAt, to: startsAt }).success).toBe(false);
+  });
+});
+
+describe('public and client booking contracts', () => {
+  it('accepts a public business profile with active hall schedules and base rates', () => {
+    const result = publicBusinessSchema.safeParse({
+      name: 'Demo Studio',
+      slug: 'demo-studio',
+      timezone: 'Europe/Moscow',
+      halls: [
+        {
+          id: validUuid,
+          name: 'Большой зал',
+          description: null,
+          capacity: 40,
+          baseHourlyRate: 150_000,
+          schedule: createDefaultHallSchedule(),
+        },
+      ],
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('accepts a client booking with business and hall names', () => {
+    const result = clientBookingSchema.safeParse({
+      id: validUuid,
+      businessId: validUuid,
+      hallId: validUuid,
+      clientUserId: validUuid,
+      clientName: 'Анна',
+      clientPhone: '+79001234567',
+      createdByUserId: null,
+      startsAt,
+      endsAt,
+      status: 'confirmed',
+      source: 'public',
+      baseAmount: 150_000,
+      discountAmount: 0,
+      totalAmount: 150_000,
+      promoCodeId: null,
+      version: 1,
+      cancelledAt: null,
+      createdAt: startsAt,
+      updatedAt: startsAt,
+      businessName: 'Demo Studio',
+      businessSlug: 'demo-studio',
+      hallName: 'Большой зал',
+      timezone: 'Europe/Moscow',
+    });
+    expect(result.success).toBe(true);
+  });
+
+  it('validates the client bookings filter query', () => {
+    expect(myBookingsQuerySchema.safeParse({}).success).toBe(true);
+    expect(myBookingsQuerySchema.safeParse({ filter: 'upcoming' }).success).toBe(true);
+    expect(myBookingsQuerySchema.safeParse({ filter: 'past' }).success).toBe(true);
+    expect(myBookingsQuerySchema.safeParse({ filter: 'cancelled' }).success).toBe(true);
+    expect(myBookingsQuerySchema.safeParse({ filter: 'all' }).success).toBe(false);
   });
 });

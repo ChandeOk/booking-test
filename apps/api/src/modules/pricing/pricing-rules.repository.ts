@@ -63,6 +63,20 @@ export class PricingRulesRepository {
   }
 
   /**
+   * Lists fallback «base tariff» rules of all halls of a business.
+   *
+   * @param businessId - Business id.
+   * @returns Fallback rule rows (`is_fallback = true`), one per hall.
+   * @remarks Used by the public business profile to show «от X ₽/час» per hall. See {@link http://localhost:3002/docs/features/public-booking#api | Public booking API}.
+   */
+  async listFallbackByBusiness(businessId: string): Promise<PricingRuleRow[]> {
+    return this.databaseService.db
+      .select()
+      .from(pricingRules)
+      .where(and(eq(pricingRules.businessId, businessId), eq(pricingRules.isFallback, true)));
+  }
+
+  /**
    * Finds a pricing rule of a hall by id.
    *
    * @param businessId - Business id from the tenant scope.

@@ -16,8 +16,10 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as UiKitRouteImport } from './routes/ui-kit'
 import { Route as AccountIndexRouteImport } from './routes/account/index'
+import { Route as AccountBookingsRouteImport } from './routes/account/bookings'
 import { Route as AdminIndexRouteImport } from './routes/admin/index'
 import { Route as AdminBusinessIdRouteImport } from './routes/admin/$businessId'
+import { Route as BookSlugRouteImport } from './routes/book/$slug'
 import { Route as AdminBusinessIdIndexRouteImport } from './routes/admin/$businessId/index'
 import { Route as AdminBusinessIdCalendarRouteImport } from './routes/admin/$businessId/calendar'
 import { Route as AdminBusinessIdSettingsRouteImport } from './routes/admin/$businessId/settings'
@@ -60,6 +62,11 @@ const AccountIndexRoute = AccountIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AccountRoute,
 } as any)
+const AccountBookingsRoute = AccountBookingsRouteImport.update({
+  id: '/bookings',
+  path: '/bookings',
+  getParentRoute: () => AccountRoute,
+} as any)
 const AdminIndexRoute = AdminIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -69,6 +76,11 @@ const AdminBusinessIdRoute = AdminBusinessIdRouteImport.update({
   id: '/$businessId',
   path: '/$businessId',
   getParentRoute: () => AdminRoute,
+} as any)
+const BookSlugRoute = BookSlugRouteImport.update({
+  id: '/book/$slug',
+  path: '/book/$slug',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const AdminBusinessIdIndexRoute = AdminBusinessIdIndexRouteImport.update({
   id: '/',
@@ -111,7 +123,9 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
   '/ui-kit': typeof UiKitRoute
+  '/account/bookings': typeof AccountBookingsRoute
   '/admin/$businessId': typeof AdminBusinessIdRouteWithChildren
+  '/book/$slug': typeof BookSlugRoute
   '/account/': typeof AccountIndexRoute
   '/admin/': typeof AdminIndexRoute
   '/admin/$businessId/calendar': typeof AdminBusinessIdCalendarRoute
@@ -126,6 +140,8 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
   '/ui-kit': typeof UiKitRoute
+  '/account/bookings': typeof AccountBookingsRoute
+  '/book/$slug': typeof BookSlugRoute
   '/account': typeof AccountIndexRoute
   '/admin': typeof AdminIndexRoute
   '/admin/$businessId/calendar': typeof AdminBusinessIdCalendarRoute
@@ -143,7 +159,9 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/onboarding': typeof OnboardingRoute
   '/ui-kit': typeof UiKitRoute
+  '/account/bookings': typeof AccountBookingsRoute
   '/admin/$businessId': typeof AdminBusinessIdRouteWithChildren
+  '/book/$slug': typeof BookSlugRoute
   '/account/': typeof AccountIndexRoute
   '/admin/': typeof AdminIndexRoute
   '/admin/$businessId/calendar': typeof AdminBusinessIdCalendarRoute
@@ -162,7 +180,9 @@ export interface FileRouteTypes {
     | '/login'
     | '/onboarding'
     | '/ui-kit'
+    | '/account/bookings'
     | '/admin/$businessId'
+    | '/book/$slug'
     | '/account/'
     | '/admin/'
     | '/admin/$businessId/calendar'
@@ -177,6 +197,8 @@ export interface FileRouteTypes {
     | '/login'
     | '/onboarding'
     | '/ui-kit'
+    | '/account/bookings'
+    | '/book/$slug'
     | '/account'
     | '/admin'
     | '/admin/$businessId/calendar'
@@ -193,7 +215,9 @@ export interface FileRouteTypes {
     | '/login'
     | '/onboarding'
     | '/ui-kit'
+    | '/account/bookings'
     | '/admin/$businessId'
+    | '/book/$slug'
     | '/account/'
     | '/admin/'
     | '/admin/$businessId/calendar'
@@ -211,6 +235,7 @@ export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
   OnboardingRoute: typeof OnboardingRoute
   UiKitRoute: typeof UiKitRoute
+  BookSlugRoute: typeof BookSlugRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -264,6 +289,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AccountIndexRouteImport
       parentRoute: typeof AccountRoute
     }
+    '/account/bookings': {
+      id: '/account/bookings'
+      path: '/bookings'
+      fullPath: '/account/bookings'
+      preLoaderRoute: typeof AccountBookingsRouteImport
+      parentRoute: typeof AccountRoute
+    }
     '/admin/': {
       id: '/admin/'
       path: '/'
@@ -277,6 +309,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/admin/$businessId'
       preLoaderRoute: typeof AdminBusinessIdRouteImport
       parentRoute: typeof AdminRoute
+    }
+    '/book/$slug': {
+      id: '/book/$slug'
+      path: '/book/$slug'
+      fullPath: '/book/$slug'
+      preLoaderRoute: typeof BookSlugRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/admin/$businessId/': {
       id: '/admin/$businessId/'
@@ -324,10 +363,12 @@ declare module '@tanstack/react-router' {
 }
 
 interface AccountRouteChildren {
+  AccountBookingsRoute: typeof AccountBookingsRoute
   AccountIndexRoute: typeof AccountIndexRoute
 }
 
 const AccountRouteChildren: AccountRouteChildren = {
+  AccountBookingsRoute: AccountBookingsRoute,
   AccountIndexRoute: AccountIndexRoute,
 }
 
@@ -377,6 +418,7 @@ const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
   OnboardingRoute: OnboardingRoute,
   UiKitRoute: UiKitRoute,
+  BookSlugRoute: BookSlugRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
