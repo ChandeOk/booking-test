@@ -158,7 +158,7 @@
     exclusion-ограничения и CHECK сумм.
 - **Где отражено:** `ROADMAP.md` (этап 2 отмечен завершённым), `packages/contracts`, `apps/api`,
   `apps/docs`, `AGENTS.md`, `TIME_LOG.md`, `AI_USAGE.md`, коммит
-  `feat(stage-2): domain model, contracts and API foundation` (`3bf9cdb`).
+  `feat(stage-2): domain model, contracts and API foundation` (`c918a91`).
 
 ### 9. Ответы на вопросы по этапу 3 и его реализация (26.12.2026, 09:33–09:46 UTC)
 
@@ -195,7 +195,7 @@
     `/onboarding`, владелец из seed → `/admin` с «Demo Studio», выход → `/login`).
 - **Где отражено:** `ROADMAP.md` (этап 3 отмечен завершённым), `packages/contracts`, `apps/api`,
   `apps/web`, `apps/docs`, `AGENTS.md`, `TIME_LOG.md`, `AI_USAGE.md`, коммит
-  `feat(stage-3): phone OTP auth, sessions and login UI` (`4047db3`).
+  `feat(stage-3): phone OTP auth, sessions and login UI` (`00a417b`).
 
 ### 10. Ответы на вопросы по этапу 4 и его реализация (26.12.2026, 09:48–10:07 UTC)
 
@@ -243,7 +243,7 @@
 - **Где отражено:** `ROADMAP.md` (этап 4 отмечен завершённым, добавлено уточнение этапа 4 в
   «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
   `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-4): businesses, halls, schedules and onboarding`
-  (`83aacf1`).
+  (`85aeff5`).
 
 ### 11. Ответы на вопросы по этапу 5 и его реализация (26.12.2026, 10:08–10:28 UTC)
 
@@ -289,7 +289,7 @@
 - **Где отражено:** `ROADMAP.md` (этап 5 отмечен завершённым, добавлено уточнение этапа 5 в
   «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
   `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-5): pricing rules and quote calculation`
-  (`9c90bc2`).
+  (`7daefc9`).
 
 ### 12. Ответы на вопросы по этапу 6 и его реализация (26.12.2026, 10:29–10:44 UTC)
 
@@ -337,4 +337,4 @@
 - **Где отражено:** `ROADMAP.md` (этап 6 отмечен завершённым, добавлено уточнение этапа 6 в
   «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
   `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-6): admin bookings and calendar`
-  (`0ef7d35`).
+  (`fc0de06`).
