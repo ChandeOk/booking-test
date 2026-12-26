@@ -41,8 +41,11 @@ export interface PublicBookingCheckoutDialogProps {
   readonly hallName: string;
   readonly businessTimeZone: string;
   readonly quoteInterval: { readonly startsAt: string; readonly endsAt: string };
+  readonly quoteBaseAmount: number;
+  readonly quoteDiscountAmount: number;
   readonly quoteTotalAmount: number;
   readonly quoteTotalMinutes: number;
+  readonly appliedPromoCode: string | null;
   readonly authSession: AuthSession | null;
   readonly onOpenChange: (open: boolean) => void;
   readonly onBooked: (booking: Booking) => void;
@@ -58,9 +61,9 @@ interface CheckoutFieldErrors {
  * Multi-step checkout dialog of the public booking page: client name and phone → inline OTP code
  * (when not signed in) → confirmation with the final price.
  *
- * @param props - Selected interval, quote totals, auth session and callbacks.
+ * @param props - Selected interval, quote totals, applied promo code, auth session and callbacks.
  * @returns Dialog with details, inline OTP (test code `0000`) and confirmation steps.
- * @remarks An authenticated client goes straight to the confirmation step with the phone taken from the session; an anonymous visitor confirms the phone with an inline OTP flow without leaving `/book/<slug>` (after `verify` the session cookie and Query cache are updated). The booking is created by `useCreatePublicBooking`; `409 BOOKING_SLOT_TAKEN` is shown in the dialog and refreshes availability. `promoCode` is not exposed until stage 8. See {@link http://localhost:3002/docs/features/public-booking#checkout | Public booking checkout}.
+ * @remarks An authenticated client goes straight to the confirmation step with the phone taken from the session; an anonymous visitor confirms the phone with an inline OTP flow without leaving `/book/<slug>` (after `verify` the session cookie and Query cache are updated). The booking is created by `useCreatePublicBooking` with the applied `promoCode`; the confirmation step shows the base amount, the discount and the total. `409 BOOKING_SLOT_TAKEN` and promo code errors are shown in the dialog; a slot conflict refreshes availability. See {@link http://localhost:3002/docs/features/public-booking#checkout | Public booking checkout} and {@link http://localhost:3002/docs/features/promo-codes#frontend | Promo codes frontend}.
  */
 export function PublicBookingCheckoutDialog({
   slug,
@@ -69,8 +72,11 @@ export function PublicBookingCheckoutDialog({
   hallName,
   businessTimeZone,
   quoteInterval,
+  quoteBaseAmount,
+  quoteDiscountAmount,
   quoteTotalAmount,
   quoteTotalMinutes,
+  appliedPromoCode,
   authSession,
   onOpenChange,
   onBooked,
@@ -189,11 +195,13 @@ export function PublicBookingCheckoutDialog({
     setFormError(null);
     setIsSubmitting(true);
     try {
+      const promoCodeField = appliedPromoCode === null ? {} : { promoCode: appliedPromoCode };
       const createdBooking = await createPublicBookingMutation.mutateAsync({
         hallId,
         startsAt: quoteInterval.startsAt,
         endsAt: quoteInterval.endsAt,
         clientName: trimmedName,
+        ...promoCodeField,
       });
       toast('Бронь подтверждена', { description: `${hallName} · ${intervalLabel}` });
       onBooked(createdBooking);
@@ -404,6 +412,20 @@ export function PublicBookingCheckoutDialog({
           <p className="mt-xs text-2xl font-bold text-foreground">
             {formatKopecksAsRubles(quoteTotalAmount)}
           </p>
+          {quoteDiscountAmount > 0 ? (
+            <div className="mt-xs flex flex-col gap-xs text-xs">
+              <p className="flex items-center justify-between gap-md text-muted-foreground">
+                <span>База</span>
+                <span>{formatKopecksAsRubles(quoteBaseAmount)}</span>
+              </p>
+              <p className="flex items-center justify-between gap-md font-medium text-primary">
+                <span>
+                  {appliedPromoCode === null ? 'Скидка' : `Скидка по промокоду ${appliedPromoCode}`}
+                </span>
+                <span>−{formatKopecksAsRubles(quoteDiscountAmount)}</span>
+              </p>
+            </div>
+          ) : null}
           <p className="mt-xs text-xs text-muted-foreground">
             {intervalLabel} · {formatDurationLabel(quoteTotalMinutes)} · время в таймзоне{' '}
             {businessTimeZone}

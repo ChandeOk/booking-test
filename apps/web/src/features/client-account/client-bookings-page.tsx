@@ -186,6 +186,12 @@ export function ClientBookingsPage() {
                     <dt className="text-xs text-muted-foreground">Стоимость</dt>
                     <dd className="font-semibold text-foreground">
                       {formatKopecksAsRubles(clientBooking.totalAmount)}
+                      {clientBooking.discountAmount > 0 ? (
+                        <span className="block text-xs font-normal text-muted-foreground">
+                          База {formatKopecksAsRubles(clientBooking.baseAmount)} · скидка −
+                          {formatKopecksAsRubles(clientBooking.discountAmount)}
+                        </span>
+                      ) : null}
                     </dd>
                   </div>
                   <div>

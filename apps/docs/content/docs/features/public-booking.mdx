@@ -26,17 +26,24 @@ description: Самостоятельное бронирование клиен�
    свободного интервала (не больше 24 часов). Сразу считается **публичная котировка**
    (`POST /api/public/businesses/:slug/pricing/quote`): итоговая стоимость, локальный интервал и
    разбивка по сегментам. Ошибки (`BOOKING_DURATION_OUT_OF_RANGE`, `PRICING_RULE_MISSING` и др.)
-   показываются по-русски, кнопка «Оформить бронь» блокируется.
+   показываются по-русски, кнопка «Оформить бронь» блокируется. Рядом — поле **«Промокод»**
+   (`PromoCodeField`): «Применить» добавляет `promoCode` в публичную котировку и показывает «База»,
+   «Скидка по промокоду −X ₽» и «Итого Y ₽»; «Убрать» сбрасывает скидку. Неприменимый код
+   (`PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`, `PROMO_CODE_LIMIT_REACHED`,
+   `PROMO_CODE_MIN_AMOUNT`) снимается с сообщением рядом с полем, и котировка пересчитывается без
+   скидки ([промокоды](/docs/features/promo-codes#booking)).
 6. Кнопка «Оформить бронь» открывает диалог с шагами ([checkout](#checkout)):
    имя и телефон → инлайн OTP-код `0000` (если клиент не авторизован) → подтверждение с итоговой
-   ценой → `POST /api/public/businesses/:slug/bookings`.
+   ценой (с разбивкой «База / Скидка / Итого» при промокоде) →
+   `POST /api/public/businesses/:slug/bookings` с `promoCode`.
 7. После успеха диалог закрывается, на странице показывается **экран успеха** с деталями брони
-   (бизнес, зал, дата и время в таймзоне бизнеса, длительность, стоимость, клиент, статус
-   «Подтверждена») и кнопками «Перейти в личный кабинет» (`/account/bookings`) и «Забронировать ещё».
+   (бизнес, зал, дата и время в таймзоне бизнеса, длительность, стоимость со строкой скидки при
+   промокоде, клиент, статус «Подтверждена») и кнопками «Перейти в личный кабинет»
+   (`/account/bookings`) и «Забронировать ещё» (сбрасывает промокод).
 
 Цена всегда считается **на сервере** тем же движком тарифов, что и в админке
-([алгоритм](/docs/features/pricing#algorithm)); клиентская форма не передаёт стоимость. Промокод в
-этапе 7 не отображается и игнорируется (`discountAmount = 0`).
+([алгоритм](/docs/features/pricing#algorithm)); клиентская форма не передаёт стоимость, а
+применимость промокода и скидка проверяются сервером.
 
 ## Инлайн OTP и оформление брони [#checkout]
 
@@ -45,7 +52,7 @@ description: Самостоятельное бронирование клиен�
 - **Авторизованный клиент** (сессия уже есть) попадает сразу на шаг подтверждения: имя
   предзаполнено из профиля (можно изменить), телефон берётся из сессии и не редактируется; итоговая
   цена и интервал показаны на экране. Кнопка «Подтвердить бронь» отправляет
-  `POST /api/public/businesses/:slug/bookings` с `{ hallId, startsAt, endsAt, clientName }`
+  `POST /api/public/businesses/:slug/bookings` с `{ hallId, startsAt, endsAt, clientName, promoCode? }`
   (телефон сервер берёт из сессии).
 - **Неавторизованный клиент**: шаг «Оформление брони» — имя и телефон с маской
   `+7 (900) 000-00-00` (`formatRussianPhoneInput`, нормализация `normalizePhoneInput`);
@@ -55,10 +62,13 @@ description: Самостоятельное бронирование клиен�
   «Подтвердить код» вызывает `POST /api/auth/otp/verify`: сессия (httpOnly-cookie) и кэш
   `['auth', 'session']` обновляются, **без перехода на `/login` или в онбординг** клиент остаётся
   на странице и попадает на шаг подтверждения с уже указанным именем и подтверждённым телефоном.
-- **Подтверждение** показывает итоговую стоимость, интервал и длительность; после «Подтвердить
-  бронь» создаётся бронь (`source: 'public'`, `client_user_id` = пользователь сессии,
-  `client_phone` = телефон из сессии, `created_by_user_id: null`) и записывается событие `created`
-  с `actorType: 'client'`.
+- **Подтверждение** показывает «Итого», интервал и длительность, а при промокоде — строки «База»
+  и «Скидка по промокоду −X ₽»; после «Подтвердить бронь» создаётся бронь (`source: 'public'`,
+  `client_user_id` = пользователь сессии, `client_phone` = телефон из сессии,
+  `created_by_user_id: null`, при промокоде — `promo_code_id`, `discount_amount`, запись
+  `promo_redemptions` и атомарное списание лимита) и записывается событие `created` с
+  `actorType: 'client'`. Ошибки `PROMO_CODE_*` (например, лимит исчерпан между применением и
+  подтверждением) показываются в диалоге.
 - **Обработка `409 BOOKING_SLOT_TAKEN`:** сообщение «Это время уже занято в выбранном зале. Сетка
   календаря обновлена — выберите другой интервал.» показывается в диалоге; мутация в `onError`
   инвалидирует публичную доступность, поэтому после закрытия диалога сетка слотов уже актуальна
@@ -75,8 +85,8 @@ description: Самостоятельное бронирование клиен�
 | --- | --- | --- |
 | `GET /api/public/businesses/:slug` | `@Public()` | профиль бизнеса: `{ name, slug, timezone, halls: [{ id, name, description, capacity, baseHourlyRate, schedule: { days } }] }` только активных залов; `baseHourlyRate` — ставка fallback-правила; неизвестный slug → `404 BUSINESS_NOT_FOUND` |
 | `GET /api/public/businesses/:slug/availability?from=&to=&hallId=` | `@Public()` | свободные интервалы активных залов (`availabilityResponseSchema`); без `hallId` — все активные залы, с `hallId` — только активный зал этого бизнеса (иначе `404 HALL_NOT_FOUND`); подтверждённые брони учитываются, персональные данные не отдаются |
-| `POST /api/public/businesses/:slug/pricing/quote` | `@Public()` | публичная котировка (`quoteRequestSchema` → `quoteResponseSchema`), реализована в этапе 5 |
-| `POST /api/public/businesses/:slug/bookings` | сессия клиента (`AuthGuard`) | создать бронь (`createPublicBookingSchema`: `{ hallId, startsAt, endsAt, clientName, promoCode? }`); телефон — из сессии; цена и проверки — через публичную котировку; `201` → `Booking`; `401` без сессии; `404 BUSINESS_NOT_FOUND` / `HALL_NOT_FOUND` (неактивный или чужой зал); `409 BOOKING_SLOT_TAKEN`; `422 INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING` |
+| `POST /api/public/businesses/:slug/pricing/quote` | `@Public()` | публичная котировка (`quoteRequestSchema` с `promoCode?` → `quoteResponseSchema`: `baseAmount`, `discountAmount`, `totalAmount`) |
+| `POST /api/public/businesses/:slug/bookings` | сессия клиента (`AuthGuard`) | создать бронь (`createPublicBookingSchema`: `{ hallId, startsAt, endsAt, clientName, promoCode? }`); телефон — из сессии; цена, проверки и скидка — через публичную котировку и `resolvePromoCode`; `201` → `Booking`; `401` без сессии; `404 BUSINESS_NOT_FOUND` / `HALL_NOT_FOUND` (неактивный или чужой зал); `409 BOOKING_SLOT_TAKEN`; `422 INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`, `PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`, `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT` |
 
 Особенности реализации:
 
@@ -125,11 +135,14 @@ description: Самостоятельное бронирование клиен�
   полей; неизвестный slug 404), публичная доступность (активные/неактивные/чужие залы, занятые
   интервалы), создание публичной брони (401 без сессии, 201 с ценой из quote и событием `created`
   клиента, `409 BOOKING_SLOT_TAKEN`, касание границ, 422 длительности/рабочим часам, неактивный и
-  чужой зал 404, `promoCode` игнорируется).
+  чужой зал 404); промокод в публичной брони (скидка в ответе и `/api/me/bookings`, запись
+  `promo_redemptions` с `client_user_id`, исчерпание лимита и повторное использование после отмены
+  клиентом, отказ неприменимого кода без создания брони).
 - Переиспользуемые функции доступности (`calculateAvailableSlots`) и котировки (`calculateQuote`)
   покрыты unit-тестами в `booking-rules.spec.ts` и `quote.spec.ts` (границы, занятые интервалы,
   несколько сегментов).
 
-Ограничения: промокоды и скидки — этап 8 (`promoCode` игнорируется); онлайн-оплата не подключена
-(оплата на месте); каталога всех бизнесов нет — клиент приходит по ссылке `/book/<slug>`; отмена
-своей брони клиентом выполняется из [личного кабинета](/docs/features/client-account#cancel).
+Ограничения: онлайн-оплата не подключена (оплата на месте); каталога всех бизнесов нет — клиент
+приходит по ссылке `/book/<slug>`; один промокод на бронь
+([промокоды](/docs/features/promo-codes)); отмена своей брони клиентом выполняется из
+[личного кабинета](/docs/features/client-account#cancel).

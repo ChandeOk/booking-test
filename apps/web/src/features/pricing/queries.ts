@@ -30,22 +30,30 @@ export function pricingRulesQueryKey(businessId: string, hallId: string) {
 }
 
 /**
- * Query key of an admin quote for a concrete interval.
+ * Query key of an admin quote for a concrete interval and optional promo code.
  *
  * @param businessId - Business id from the route.
  * @param hallId - Hall id from the route.
  * @param startsAt - Inclusive start instant (ISO-8601).
  * @param endsAt - Exclusive end instant (ISO-8601).
- * @returns Key including the interval.
- * @remarks See {@link http://localhost:3002/docs/features/pricing#frontend | Pricing frontend}.
+ * @param promoCode - Optional normalized promo code applied to the quote.
+ * @returns Key including the interval and promo code.
+ * @remarks See {@link http://localhost:3002/docs/features/pricing#frontend | Pricing frontend} and {@link http://localhost:3002/docs/features/promo-codes#frontend | Promo codes frontend}.
  */
 export function pricingQuoteQueryKey(
   businessId: string,
   hallId: string,
   startsAt: string,
   endsAt: string,
+  promoCode?: string,
 ) {
-  return [...hallQueryKey(businessId, hallId), 'quote', startsAt, endsAt] as const;
+  return [
+    ...hallQueryKey(businessId, hallId),
+    'quote',
+    startsAt,
+    endsAt,
+    promoCode ?? null,
+  ] as const;
 }
 
 function pricingQuotePrefix(businessId: string, hallId: string) {
@@ -86,13 +94,15 @@ export function usePricingRules(businessId: string, hallId: string) {
  * @param businessId - Business id from the route.
  * @param hallId - Hall id being quoted.
  * @param quoteInterval - UTC interval `{ startsAt, endsAt }` aligned to whole minutes.
+ * @param promoCode - Optional normalized promo code; inapplicable codes fail with `422 PROMO_CODE_*`.
  * @returns Query options returning `QuoteResponse`; quote errors are not retried.
- * @remarks See {@link http://localhost:3002/docs/features/pricing#frontend | Pricing frontend}.
+ * @remarks See {@link http://localhost:3002/docs/features/pricing#frontend | Pricing frontend} and {@link http://localhost:3002/docs/features/promo-codes#frontend | Promo codes frontend}.
  */
 export function pricingQuoteQueryOptions(
   businessId: string,
   hallId: string,
   quoteInterval: { readonly startsAt: string; readonly endsAt: string },
+  promoCode?: string,
 ) {
   return queryOptions({
     queryKey: pricingQuoteQueryKey(
@@ -100,6 +110,7 @@ export function pricingQuoteQueryOptions(
       hallId,
       quoteInterval.startsAt,
       quoteInterval.endsAt,
+      promoCode,
     ),
     queryFn: () =>
       apiFetch<QuoteResponse>(`/api/businesses/${businessId}/pricing/quote`, {
@@ -109,6 +120,7 @@ export function pricingQuoteQueryOptions(
             hallId,
             startsAt: quoteInterval.startsAt,
             endsAt: quoteInterval.endsAt,
+            promoCode,
           }),
         ),
       }),
@@ -118,21 +130,28 @@ export function pricingQuoteQueryOptions(
 }
 
 /**
- * Hook that calculates a quote when the calculator interval is valid.
+ * Hook that calculates a quote when the interval is valid, optionally with a promo code.
  *
  * @param businessId - Business id from the route.
  * @param hallId - Hall id being quoted.
- * @param quoteInterval - UTC interval or `null` while calculator inputs are incomplete.
+ * @param quoteInterval - UTC interval or `null` while inputs are incomplete.
+ * @param promoCode - Optional normalized promo code applied to the quote.
  * @returns TanStack Query result of `QuoteResponse` (disabled for `null` interval).
- * @remarks See {@link http://localhost:3002/docs/features/pricing#frontend | Pricing frontend}.
+ * @remarks See {@link http://localhost:3002/docs/features/pricing#frontend | Pricing frontend} and {@link http://localhost:3002/docs/features/promo-codes#frontend | Promo codes frontend}.
  */
 export function usePricingQuote(
   businessId: string,
   hallId: string,
   quoteInterval: { readonly startsAt: string; readonly endsAt: string } | null,
+  promoCode?: string,
 ) {
   return useQuery({
-    ...pricingQuoteQueryOptions(businessId, hallId, quoteInterval ?? { startsAt: '', endsAt: '' }),
+    ...pricingQuoteQueryOptions(
+      businessId,
+      hallId,
+      quoteInterval ?? { startsAt: '', endsAt: '' },
+      promoCode,
+    ),
     enabled: quoteInterval !== null,
   });
 }

@@ -12,6 +12,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ApiExceptionFilter } from '../../common/errors/api-exception.filter';
+import { DomainError } from '../../common/errors/domain-error';
 import { requestContextMiddleware } from '../../common/http/request-context.middleware';
 import { createValidationExceptionFactory } from '../../common/validation/validation-exception.factory';
 import type {
@@ -21,6 +22,8 @@ import type {
   HallRow,
   HallScheduleRow,
   PricingRuleRow,
+  PromoCodeRow,
+  PromoRedemptionRow,
   UserRow,
 } from '../../database/schema';
 import { AuthGuard } from '../auth/guards/auth.guard';
@@ -32,6 +35,12 @@ import { HallsRepository } from '../halls/halls.repository';
 import { HallsService } from '../halls/halls.service';
 import { PricingService } from '../pricing/pricing.service';
 import { PricingRulesRepository } from '../pricing/pricing-rules.repository';
+import type {
+  CreatePromoCodeRowInput,
+  UpdatePromoCodeRowValues,
+} from '../promo-codes/promo-codes.repository';
+import { PromoCodesRepository } from '../promo-codes/promo-codes.repository';
+import { PromoCodesService } from '../promo-codes/promo-codes.service';
 import { BookingsController } from './bookings.controller';
 import type {
   BookingEventInput,
@@ -39,6 +48,7 @@ import type {
   BookingRescheduleValues,
   ConfirmedBusyIntervalRow,
   CreateBookingRowInput,
+  PromoRedemptionInput,
 } from './bookings.repository';
 import { BookingsRepository } from './bookings.repository';
 import { BookingsService } from './bookings.service';
@@ -230,9 +240,107 @@ class InMemoryPricingRulesRepository {
   }
 }
 
+class InMemoryPromoCodesRepository {
+  readonly promoCodes: PromoCodeRow[] = [];
+
+  seedPromoCode(promoCodeInput: {
+    businessId: string;
+    code: string;
+    discountType?: PromoCodeRow['discountType'];
+    discountValue?: number;
+    validFrom?: Date | null;
+    validTo?: Date | null;
+    maxUses?: number | null;
+    usedCount?: number;
+    minBookingAmount?: number | null;
+    isActive?: boolean;
+  }): PromoCodeRow {
+    const now = new Date();
+    const promoCodeRow: PromoCodeRow = {
+      id: randomUUID(),
+      businessId: promoCodeInput.businessId,
+      code: promoCodeInput.code,
+      discountType: promoCodeInput.discountType ?? 'percent',
+      discountValue: promoCodeInput.discountValue ?? 10,
+      validFrom: promoCodeInput.validFrom ?? null,
+      validTo: promoCodeInput.validTo ?? null,
+      maxUses: promoCodeInput.maxUses ?? null,
+      usedCount: promoCodeInput.usedCount ?? 0,
+      minBookingAmount: promoCodeInput.minBookingAmount ?? null,
+      isActive: promoCodeInput.isActive ?? true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.promoCodes.push(promoCodeRow);
+    return promoCodeRow;
+  }
+
+  async listByBusiness(businessId: string): Promise<PromoCodeRow[]> {
+    return this.promoCodes
+      .filter((promoCode) => promoCode.businessId === businessId)
+      .sort(
+        (leftPromoCode, rightPromoCode) =>
+          rightPromoCode.createdAt.getTime() - leftPromoCode.createdAt.getTime() ||
+          leftPromoCode.code.localeCompare(rightPromoCode.code),
+      );
+  }
+
+  async findById(businessId: string, promoCodeId: string): Promise<PromoCodeRow | undefined> {
+    return this.promoCodes.find(
+      (promoCode) => promoCode.businessId === businessId && promoCode.id === promoCodeId,
+    );
+  }
+
+  async findByCode(businessId: string, normalizedCode: string): Promise<PromoCodeRow | undefined> {
+    return this.promoCodes.find(
+      (promoCode) => promoCode.businessId === businessId && promoCode.code === normalizedCode,
+    );
+  }
+
+  async create(promoCodeInput: CreatePromoCodeRowInput): Promise<PromoCodeRow> {
+    const now = new Date();
+    const promoCodeRow: PromoCodeRow = {
+      id: randomUUID(),
+      ...promoCodeInput,
+      usedCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.promoCodes.push(promoCodeRow);
+    return promoCodeRow;
+  }
+
+  async updateById(
+    businessId: string,
+    promoCodeId: string,
+    promoCodeValues: UpdatePromoCodeRowValues,
+  ): Promise<PromoCodeRow | undefined> {
+    const promoCodeIndex = this.promoCodes.findIndex(
+      (promoCode) => promoCode.businessId === businessId && promoCode.id === promoCodeId,
+    );
+    const existingPromoCode = this.promoCodes[promoCodeIndex];
+    if (existingPromoCode === undefined) {
+      return undefined;
+    }
+    const updatedPromoCode: PromoCodeRow = {
+      ...existingPromoCode,
+      ...promoCodeValues,
+      updatedAt: new Date(),
+    };
+    this.promoCodes[promoCodeIndex] = updatedPromoCode;
+    return updatedPromoCode;
+  }
+}
+
 class InMemoryBookingsRepository {
   readonly bookings: BookingRow[] = [];
   readonly events: BookingEventRow[] = [];
+  readonly redemptions: PromoRedemptionRow[] = [];
+  private promoCodesRepository: InMemoryPromoCodesRepository | undefined;
+
+  connectPromoCodesRepository(promoCodesRepository: InMemoryPromoCodesRepository): void {
+    this.promoCodesRepository = promoCodesRepository;
+  }
 
   seedBooking(bookingInput: {
     businessId: string;
@@ -342,6 +450,7 @@ class InMemoryBookingsRepository {
   async createWithEvent(
     bookingInput: CreateBookingRowInput,
     eventInput: BookingEventInput,
+    promoRedemption?: PromoRedemptionInput,
   ): Promise<BookingRow> {
     const now = new Date();
     const bookingRow: BookingRow = {
@@ -352,6 +461,27 @@ class InMemoryBookingsRepository {
       createdAt: now,
       updatedAt: now,
     };
+    if (promoRedemption !== undefined) {
+      const promoCodeRow = this.promoCodesRepository?.promoCodes.find(
+        (promoCode) => promoCode.id === promoRedemption.promoCodeId,
+      );
+      if (promoCodeRow === undefined) {
+        throw new DomainError('PROMO_CODE_NOT_FOUND', 'Promo code not found');
+      }
+      if (promoCodeRow.maxUses !== null && promoCodeRow.usedCount >= promoCodeRow.maxUses) {
+        throw new DomainError('PROMO_CODE_LIMIT_REACHED', 'Promo code usage limit is reached');
+      }
+      promoCodeRow.usedCount += 1;
+      this.redemptions.push({
+        id: randomUUID(),
+        promoCodeId: promoRedemption.promoCodeId,
+        bookingId: bookingRow.id,
+        clientUserId: promoRedemption.clientUserId,
+        discountAmount: promoRedemption.discountAmount,
+        createdAt: now,
+        releasedAt: null,
+      });
+    }
     this.bookings.push(bookingRow);
     this.events.push({
       id: randomUUID(),
@@ -391,6 +521,18 @@ class InMemoryBookingsRepository {
       updatedAt: now,
     };
     this.bookings[bookingIndex] = updatedBooking;
+    if (updatedBooking.promoCodeId !== null) {
+      const redemptionIndex = this.redemptions.findIndex(
+        (redemption) => redemption.bookingId === bookingId && redemption.releasedAt === null,
+      );
+      const existingRedemption = this.redemptions[redemptionIndex];
+      if (existingRedemption !== undefined) {
+        this.redemptions[redemptionIndex] = {
+          ...existingRedemption,
+          discountAmount: rescheduleValues.discountAmount,
+        };
+      }
+    }
     this.events.push({
       id: randomUUID(),
       businessId,
@@ -429,6 +571,19 @@ class InMemoryBookingsRepository {
       updatedAt: now,
     };
     this.bookings[bookingIndex] = updatedBooking;
+    const redemptionIndex = this.redemptions.findIndex(
+      (redemption) => redemption.bookingId === bookingId && redemption.releasedAt === null,
+    );
+    const existingRedemption = this.redemptions[redemptionIndex];
+    if (existingRedemption !== undefined) {
+      this.redemptions[redemptionIndex] = { ...existingRedemption, releasedAt: cancelledAt };
+      const promoCodeRow = this.promoCodesRepository?.promoCodes.find(
+        (promoCode) => promoCode.id === existingRedemption.promoCodeId,
+      );
+      if (promoCodeRow !== undefined) {
+        promoCodeRow.usedCount = Math.max(0, promoCodeRow.usedCount - 1);
+      }
+    }
     this.events.push({
       id: randomUUID(),
       businessId,
@@ -449,6 +604,7 @@ describe('Bookings HTTP flow', () => {
   let hallsRepository: InMemoryHallsRepository;
   let pricingRulesRepository: InMemoryPricingRulesRepository;
   let bookingsRepository: InMemoryBookingsRepository;
+  let promoCodesRepository: InMemoryPromoCodesRepository;
   let usersRepository: InMemoryUsersRepository;
   let sessionService: SessionService;
 
@@ -479,6 +635,8 @@ describe('Bookings HTTP flow', () => {
     hallsRepository = new InMemoryHallsRepository();
     pricingRulesRepository = new InMemoryPricingRulesRepository();
     bookingsRepository = new InMemoryBookingsRepository();
+    promoCodesRepository = new InMemoryPromoCodesRepository();
+    bookingsRepository.connectPromoCodesRepository(promoCodesRepository);
     usersRepository = new InMemoryUsersRepository();
 
     const moduleRef = await Test.createTestingModule({
@@ -492,12 +650,14 @@ describe('Bookings HTTP flow', () => {
       providers: [
         BookingsService,
         PricingService,
+        PromoCodesService,
         HallsService,
         BusinessMemberGuard,
         SessionService,
         { provide: BusinessesRepository, useValue: businessesRepository },
         { provide: HallsRepository, useValue: hallsRepository },
         { provide: PricingRulesRepository, useValue: pricingRulesRepository },
+        { provide: PromoCodesRepository, useValue: promoCodesRepository },
         { provide: BookingsRepository, useValue: bookingsRepository },
         { provide: UsersRepository, useValue: usersRepository },
         { provide: APP_GUARD, useClass: AuthGuard },
@@ -525,6 +685,8 @@ describe('Bookings HTTP flow', () => {
     pricingRulesRepository.rules.length = 0;
     bookingsRepository.bookings.length = 0;
     bookingsRepository.events.length = 0;
+    bookingsRepository.redemptions.length = 0;
+    promoCodesRepository.promoCodes.length = 0;
     usersRepository.users.length = 0;
 
     ownerUserId = randomUUID();
@@ -678,9 +840,7 @@ describe('Bookings HTTP flow', () => {
   });
 
   it('creates a confirmed admin booking with the quote price and a created event', async () => {
-    const createResponse = await createBooking({ ...wednesday10To11, promoCode: 'DEMO10' }).expect(
-      201,
-    );
+    const createResponse = await createBooking(wednesday10To11).expect(201);
 
     expect(createResponse.body).toEqual({
       id: expect.any(String),
@@ -1093,5 +1253,262 @@ describe('Bookings HTTP flow', () => {
       .set('Cookie', ownerCookie)
       .expect(422);
     expect(tooLongRangeAvailability.body.code).toBe('INVALID_TIME_RANGE');
+  });
+
+  it('applies an admin promo code, redeems the limit atomically and returns it on cancellation', async () => {
+    const demoPromo = promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'DEMO10',
+      discountType: 'percent',
+      discountValue: 10,
+      maxUses: 1,
+    });
+
+    // Lower-case with spaces is normalized to DEMO10 by the contract.
+    const createdResponse = await createBooking({
+      ...wednesday10To11,
+      promoCode: ' demo10 ',
+    }).expect(201);
+    expect(createdResponse.body).toMatchObject({
+      baseAmount: 150_000,
+      discountAmount: 15_000,
+      totalAmount: 135_000,
+      promoCodeId: demoPromo.id,
+    });
+    expect(demoPromo.usedCount).toBe(1);
+    expect(bookingsRepository.redemptions).toHaveLength(1);
+    expect(bookingsRepository.redemptions[0]).toMatchObject({
+      promoCodeId: demoPromo.id,
+      bookingId: createdResponse.body.id,
+      discountAmount: 15_000,
+      clientUserId: null,
+      releasedAt: null,
+    });
+    expect(bookingsRepository.events[0]).toMatchObject({
+      payload: {
+        promoCode: 'DEMO10',
+        promoCodeId: demoPromo.id,
+        discountAmount: 15_000,
+        totalAmount: 135_000,
+      },
+    });
+
+    // The single allowed use is exhausted: another booking with the same code is rejected.
+    const limitResponse = await createBooking({
+      startsAt: '2026-12-30T08:00:00.000Z',
+      endsAt: '2026-12-30T09:00:00.000Z',
+      promoCode: 'DEMO10',
+    }).expect(422);
+    expect(limitResponse.body.code).toBe('PROMO_CODE_LIMIT_REACHED');
+    expect(bookingsRepository.bookings).toHaveLength(1);
+    expect(demoPromo.usedCount).toBe(1);
+
+    // Cancellation releases the redemption and returns the usage limit.
+    await request(app.getHttpServer())
+      .post(`${bookingsPath()}/${createdResponse.body.id}/cancel`)
+      .set('Cookie', ownerCookie)
+      .send({})
+      .expect(200);
+    expect(demoPromo.usedCount).toBe(0);
+    expect(bookingsRepository.redemptions[0]?.releasedAt).toBeInstanceOf(Date);
+
+    const reusedResponse = await createBooking({
+      startsAt: '2026-12-30T08:00:00.000Z',
+      endsAt: '2026-12-30T09:00:00.000Z',
+      promoCode: 'DEMO10',
+    }).expect(201);
+    expect(reusedResponse.body).toMatchObject({
+      baseAmount: 150_000,
+      discountAmount: 15_000,
+      totalAmount: 135_000,
+      promoCodeId: demoPromo.id,
+    });
+    expect(demoPromo.usedCount).toBe(1);
+    expect(bookingsRepository.redemptions).toHaveLength(2);
+    expect(bookingsRepository.redemptions[1]).toMatchObject({
+      bookingId: reusedResponse.body.id,
+      releasedAt: null,
+    });
+  });
+
+  it('applies a fixed promo code, links the redemption to the client user and rejects inapplicable codes', async () => {
+    const existingUser = usersRepository.seedUser('+79001112233');
+    const fixedPromo = promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'FIXED300',
+      discountType: 'fixed',
+      discountValue: 30_000,
+    });
+
+    const fixedResponse = await createBooking({
+      ...wednesday10To11,
+      promoCode: 'fixed300',
+    }).expect(201);
+    expect(fixedResponse.body).toMatchObject({
+      baseAmount: 150_000,
+      discountAmount: 30_000,
+      totalAmount: 120_000,
+      promoCodeId: fixedPromo.id,
+    });
+    expect(bookingsRepository.redemptions[0]).toMatchObject({
+      promoCodeId: fixedPromo.id,
+      discountAmount: 30_000,
+      clientUserId: existingUser.id,
+    });
+
+    const nextSlot = {
+      startsAt: '2026-12-30T08:00:00.000Z',
+      endsAt: '2026-12-30T09:00:00.000Z',
+    };
+    const unknownResponse = await createBooking({ ...nextSlot, promoCode: 'NOPE' }).expect(422);
+    expect(unknownResponse.body.code).toBe('PROMO_CODE_NOT_FOUND');
+    expect(unknownResponse.body.details).toMatchObject({ promoCode: 'NOPE' });
+
+    promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'OFF',
+      isActive: false,
+    });
+    const inactiveResponse = await createBooking({ ...nextSlot, promoCode: 'OFF' }).expect(422);
+    expect(inactiveResponse.body.code).toBe('PROMO_CODE_INACTIVE');
+
+    promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'SOON',
+      validFrom: new Date(Date.now() + 3_600_000),
+    });
+    const notStartedResponse = await createBooking({ ...nextSlot, promoCode: 'SOON' }).expect(422);
+    expect(notStartedResponse.body.code).toBe('PROMO_CODE_INACTIVE');
+    expect(notStartedResponse.body.details).toMatchObject({ reason: 'not_started' });
+
+    promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'OLD',
+      validTo: new Date(Date.now() - 3_600_000),
+    });
+    const expiredResponse = await createBooking({ ...nextSlot, promoCode: 'OLD' }).expect(422);
+    expect(expiredResponse.body.code).toBe('PROMO_CODE_EXPIRED');
+
+    promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'MIN2000',
+      minBookingAmount: 200_000,
+    });
+    const minAmountResponse = await createBooking({ ...nextSlot, promoCode: 'MIN2000' }).expect(
+      422,
+    );
+    expect(minAmountResponse.body.code).toBe('PROMO_CODE_MIN_AMOUNT');
+    expect(minAmountResponse.body.details).toMatchObject({ minBookingAmount: 200_000 });
+
+    // Only the fixed-promo booking has been saved.
+    expect(bookingsRepository.bookings).toHaveLength(1);
+    expect(bookingsRepository.events).toHaveLength(1);
+  });
+
+  it('recalculates the locked promo code on reschedule and previews it via the reschedule quote', async () => {
+    const lockPromo = promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'LOCK10',
+      discountType: 'percent',
+      discountValue: 10,
+      maxUses: 1,
+    });
+    const createdResponse = await createBooking({
+      ...wednesday10To11,
+      promoCode: 'LOCK10',
+    }).expect(201);
+    const bookingId = createdResponse.body.id as string;
+    expect(createdResponse.body).toMatchObject({
+      baseAmount: 150_000,
+      discountAmount: 15_000,
+      totalAmount: 135_000,
+    });
+
+    const previewResponse = await request(app.getHttpServer())
+      .post(`${bookingsPath()}/${bookingId}/quote`)
+      .set('Cookie', adminCookie)
+      .send(tuesday10To11)
+      .expect(200);
+    expect(previewResponse.body).toMatchObject({
+      baseAmount: 200_000,
+      discountAmount: 20_000,
+      totalAmount: 180_000,
+      totalMinutes: 60,
+    });
+
+    // The code becomes inactive, expired, exhausted and above the minimum amount: reschedule must still recalculate it.
+    lockPromo.isActive = false;
+    lockPromo.validTo = new Date(Date.now() - 60_000);
+    lockPromo.minBookingAmount = 10_000_000;
+    expect(lockPromo.usedCount).toBe(1);
+
+    const lockedPreviewResponse = await request(app.getHttpServer())
+      .post(`${bookingsPath()}/${bookingId}/quote`)
+      .set('Cookie', adminCookie)
+      .send(tuesday10To11)
+      .expect(200);
+    expect(lockedPreviewResponse.body).toMatchObject({
+      baseAmount: 200_000,
+      discountAmount: 20_000,
+      totalAmount: 180_000,
+    });
+
+    // Tuesday has a 2000 rub/hour rule: percent 10% is recalculated from the new base.
+    const rescheduledResponse = await request(app.getHttpServer())
+      .patch(`${bookingsPath()}/${bookingId}`)
+      .set('Cookie', adminCookie)
+      .send(tuesday10To11)
+      .expect(200);
+    expect(rescheduledResponse.body).toMatchObject({
+      baseAmount: 200_000,
+      discountAmount: 20_000,
+      totalAmount: 180_000,
+      promoCodeId: lockPromo.id,
+      version: 2,
+    });
+    expect(lockPromo.usedCount).toBe(1);
+    expect(bookingsRepository.redemptions).toHaveLength(1);
+    expect(bookingsRepository.redemptions[0]).toMatchObject({
+      bookingId,
+      discountAmount: 20_000,
+      releasedAt: null,
+    });
+    expect(bookingsRepository.events[1]).toMatchObject({
+      type: 'updated',
+      payload: { discountAmount: 20_000, promoCodeId: lockPromo.id },
+    });
+
+    // Moving back to a 1500 rub/hour slot recalculates the same percent from the lower base.
+    const secondRescheduleResponse = await request(app.getHttpServer())
+      .patch(`${bookingsPath()}/${bookingId}`)
+      .set('Cookie', adminCookie)
+      .send({ startsAt: '2026-12-30T08:00:00.000Z', endsAt: '2026-12-30T09:00:00.000Z' })
+      .expect(200);
+    expect(secondRescheduleResponse.body).toMatchObject({
+      baseAmount: 150_000,
+      discountAmount: 15_000,
+      totalAmount: 135_000,
+      version: 3,
+    });
+    expect(bookingsRepository.redemptions[0]?.discountAmount).toBe(15_000);
+
+    const missingQuoteResponse = await request(app.getHttpServer())
+      .post(`${bookingsPath()}/${randomUUID()}/quote`)
+      .set('Cookie', adminCookie)
+      .send(tuesday10To11)
+      .expect(404);
+    expect(missingQuoteResponse.body.code).toBe('BOOKING_NOT_FOUND');
+
+    await request(app.getHttpServer())
+      .post(`${bookingsPath()}/${bookingId}/cancel`)
+      .set('Cookie', adminCookie)
+      .send({})
+      .expect(200);
+    const cancelledQuoteResponse = await request(app.getHttpServer())
+      .post(`${bookingsPath()}/${bookingId}/quote`)
+      .set('Cookie', adminCookie)
+      .send(tuesday10To11)
+      .expect(409);
+    expect(cancelledQuoteResponse.body.code).toBe('INVALID_STATUS_TRANSITION');
   });
 });

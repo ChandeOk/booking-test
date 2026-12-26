@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { BusinessesModule } from '../businesses/businesses.module';
 import { HallsModule } from '../halls/halls.module';
 import { PricingModule } from '../pricing/pricing.module';
+import { PromoCodesModule } from '../promo-codes/promo-codes.module';
 import { BookingsController } from './bookings.controller';
 import { BookingsRepository } from './bookings.repository';
 import { BookingsService } from './bookings.service';
@@ -19,7 +20,7 @@ import { PublicBookingsController } from './public-bookings.controller';
  * {@link http://localhost:3002/docs/features/client-account | Client account}.
  */
 @Module({
-  imports: [BusinessesModule, HallsModule, PricingModule],
+  imports: [BusinessesModule, HallsModule, PricingModule, PromoCodesModule],
   controllers: [BookingsController, PublicBookingsController, MeBookingsController],
   providers: [BookingsService, BookingsRepository],
 })

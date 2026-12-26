@@ -637,6 +637,11 @@ export function AdminCalendarPage({ businessId }: AdminCalendarPageProps) {
                                       {formatLocalTimeInTimeZone(booking.startsAt, timezone)}–
                                       {formatLocalTimeInTimeZone(booking.endsAt, timezone)}
                                     </span>
+                                    {booking.discountAmount > 0 ? (
+                                      <span className="truncate text-[11px] font-medium">
+                                        −{formatKopecksAsRubles(booking.discountAmount)}
+                                      </span>
+                                    ) : null}
                                   </button>
                                 );
                               })}
@@ -702,20 +707,35 @@ export function AdminCalendarPage({ businessId }: AdminCalendarPageProps) {
                   </a>
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-md">
-                <dt className="text-muted-foreground">Стоимость</dt>
-                <dd className="font-semibold text-foreground">
-                  {formatKopecksAsRubles(liveSelectedBooking.totalAmount)}
-                </dd>
-              </div>
               {liveSelectedBooking.discountAmount > 0 ? (
+                <>
+                  <div className="flex items-center justify-between gap-md">
+                    <dt className="text-muted-foreground">База</dt>
+                    <dd className="text-foreground">
+                      {formatKopecksAsRubles(liveSelectedBooking.baseAmount)}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-md">
+                    <dt className="text-muted-foreground">Скидка</dt>
+                    <dd className="font-medium text-primary">
+                      −{formatKopecksAsRubles(liveSelectedBooking.discountAmount)}
+                    </dd>
+                  </div>
+                  <div className="flex items-center justify-between gap-md">
+                    <dt className="text-muted-foreground">Итого</dt>
+                    <dd className="font-semibold text-foreground">
+                      {formatKopecksAsRubles(liveSelectedBooking.totalAmount)}
+                    </dd>
+                  </div>
+                </>
+              ) : (
                 <div className="flex items-center justify-between gap-md">
-                  <dt className="text-muted-foreground">Скидка</dt>
-                  <dd className="text-foreground">
-                    −{formatKopecksAsRubles(liveSelectedBooking.discountAmount)}
+                  <dt className="text-muted-foreground">Стоимость</dt>
+                  <dd className="font-semibold text-foreground">
+                    {formatKopecksAsRubles(liveSelectedBooking.totalAmount)}
                   </dd>
                 </div>
-              ) : null}
+              )}
               <div className="flex items-center justify-between gap-md">
                 <dt className="text-muted-foreground">Статус</dt>
                 <dd>

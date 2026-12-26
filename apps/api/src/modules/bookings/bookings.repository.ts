@@ -1,10 +1,18 @@
 import type { ActorType, BookingEventType, BookingSource, BookingStatus } from '@booking/contracts';
 import { Injectable } from '@nestjs/common';
-import { and, asc, eq, gt, lt, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, isNull, lt, ne, sql } from 'drizzle-orm';
 import { isExclusionViolation } from '../../common/database/postgres-error';
 import { DomainError } from '../../common/errors/domain-error';
 import { DatabaseService } from '../../database/database.service';
-import { type BookingRow, bookingEvents, bookings, businesses, halls } from '../../database/schema';
+import {
+  type BookingRow,
+  bookingEvents,
+  bookings,
+  businesses,
+  halls,
+  promoCodes,
+  promoRedemptions,
+} from '../../database/schema';
 
 /**
  * Input of {@link BookingsRepository.createWithEvent}.
@@ -26,6 +34,19 @@ export interface CreateBookingRowInput {
   readonly discountAmount: number;
   readonly totalAmount: number;
   readonly promoCodeId: string | null;
+}
+
+/**
+ * Promo code redemption written in the same transaction as a new booking.
+ *
+ * @remarks Reserving the usage limit (`used_count = used_count + 1` with the limit predicate) and inserting the
+ * `promo_redemptions` row happen atomically with the booking insert, so concurrent bookings cannot exceed `max_uses`.
+ * See {@link http://localhost:3002/docs/features/promo-codes#limits | Promo code limits}.
+ */
+export interface PromoRedemptionInput {
+  readonly promoCodeId: string;
+  readonly discountAmount: number;
+  readonly clientUserId: string | null;
 }
 
 /**
@@ -93,8 +114,9 @@ export interface ClientBookingJoinedRow {
  *
  * @remarks Every query is filtered by `business_id`; overlapping `confirmed` bookings are prevented both by a
  * pre-check and by the PostgreSQL exclusion constraint `bookings_hall_no_overlap`, whose violation is mapped to
- * `409 BOOKING_SLOT_TAKEN`. Booking changes and `booking_events` rows are written in one transaction. See
- * {@link http://localhost:3002/docs/features/booking-rules | Booking rules}.
+ * `409 BOOKING_SLOT_TAKEN`. Booking changes, `booking_events` rows, promo redemption rows and promo usage counters
+ * are written in one transaction. See {@link http://localhost:3002/docs/features/booking-rules | Booking rules} and
+ * {@link http://localhost:3002/docs/features/promo-codes | Promo codes}.
  */
 @Injectable()
 export class BookingsRepository {
@@ -286,20 +308,43 @@ export class BookingsRepository {
   }
 
   /**
-   * Inserts a booking and its `created` audit event in a single transaction.
+   * Inserts a booking, its optional promo redemption and its `created` audit event in a single transaction.
    *
    * @param bookingInput - Booking fields.
    * @param eventInput - Audit event fields (`type: 'created'`).
+   * @param promoRedemption - Optional promo redemption; when present, `used_count` is incremented atomically only while the usage limit allows it and a `promo_redemptions` row is inserted.
    * @returns Inserted booking row.
-   * @throws {DomainError} `BOOKING_SLOT_TAKEN` when the exclusion constraint `bookings_hall_no_overlap` rejects a concurrent overlap.
-   * @remarks See {@link http://localhost:3002/docs/features/booking-rules#events | Booking audit events}.
+   * @throws {DomainError} `PROMO_CODE_LIMIT_REACHED` (422) when the atomic usage counter update finds the limit already reached, `BOOKING_SLOT_TAKEN` when the exclusion constraint `bookings_hall_no_overlap` rejects a concurrent overlap.
+   * @remarks Reservation failure rolls the whole transaction back, so neither the booking nor the usage increment is kept. See {@link http://localhost:3002/docs/features/booking-rules#events | Booking audit events} and {@link http://localhost:3002/docs/features/promo-codes#limits | Promo code limits}.
    */
   async createWithEvent(
     bookingInput: CreateBookingRowInput,
     eventInput: BookingEventInput,
+    promoRedemption?: PromoRedemptionInput,
   ): Promise<BookingRow> {
     try {
       return await this.databaseService.db.transaction(async (transaction) => {
+        if (promoRedemption !== undefined) {
+          const reservedPromoCodes = await transaction
+            .update(promoCodes)
+            .set({
+              usedCount: sql`${promoCodes.usedCount} + 1`,
+              updatedAt: new Date(),
+            })
+            .where(
+              and(
+                eq(promoCodes.id, promoRedemption.promoCodeId),
+                sql`(${promoCodes.maxUses} is null or ${promoCodes.usedCount} < ${promoCodes.maxUses})`,
+              ),
+            )
+            .returning({ id: promoCodes.id });
+          if (reservedPromoCodes[0] === undefined) {
+            throw new DomainError('PROMO_CODE_LIMIT_REACHED', 'Promo code usage limit is reached', {
+              promoCodeId: promoRedemption.promoCodeId,
+            });
+          }
+        }
+
         const insertedBookings = await transaction
           .insert(bookings)
           .values({
@@ -323,6 +368,15 @@ export class BookingsRepository {
         const createdBooking = insertedBookings[0];
         if (createdBooking === undefined) {
           throw new Error('Failed to create booking');
+        }
+
+        if (promoRedemption !== undefined) {
+          await transaction.insert(promoRedemptions).values({
+            promoCodeId: promoRedemption.promoCodeId,
+            bookingId: createdBooking.id,
+            clientUserId: promoRedemption.clientUserId,
+            discountAmount: promoRedemption.discountAmount,
+          });
         }
 
         await transaction.insert(bookingEvents).values({
@@ -357,7 +411,7 @@ export class BookingsRepository {
    * @param eventInput - Audit event fields (`type: 'updated'`).
    * @returns Updated booking row or `undefined` when the booking is missing.
    * @throws {DomainError} `BOOKING_SLOT_TAKEN` when the exclusion constraint rejects an overlap.
-   * @remarks Increments `version`; the exclusion constraint excludes the booking's own previous row. See {@link http://localhost:3002/docs/features/booking-rules#reschedule | Reschedule}.
+   * @remarks Increments `version`; the exclusion constraint excludes the booking's own previous row. When the booking has a promo code, the unreleased `promo_redemptions` row gets the recalculated `discount_amount`. See {@link http://localhost:3002/docs/features/booking-rules#reschedule | Reschedule} and {@link http://localhost:3002/docs/features/promo-codes#reschedule | Promo code reschedule policy}.
    */
   async rescheduleWithEvent(
     businessId: string,
@@ -384,6 +438,15 @@ export class BookingsRepository {
         const updatedBooking = updatedBookings[0];
         if (updatedBooking === undefined) {
           return undefined;
+        }
+
+        if (updatedBooking.promoCodeId !== null) {
+          await transaction
+            .update(promoRedemptions)
+            .set({ discountAmount: rescheduleValues.discountAmount })
+            .where(
+              and(eq(promoRedemptions.bookingId, bookingId), isNull(promoRedemptions.releasedAt)),
+            );
         }
 
         await transaction.insert(bookingEvents).values({
@@ -416,7 +479,7 @@ export class BookingsRepository {
    * @param cancelledAt - Cancellation instant written to `cancelled_at`.
    * @param eventInput - Audit event fields (`type: 'cancelled'`).
    * @returns Updated booking row or `undefined` when the booking is not confirmed anymore.
-   * @remarks The slot becomes free for new bookings as soon as the status is `cancelled`. See {@link http://localhost:3002/docs/features/booking-rules#cancel | Cancel}.
+   * @remarks The slot becomes free for new bookings as soon as the status is `cancelled`. When the booking has an unreleased promo redemption, `released_at` is set and `used_count` is decremented atomically (`greatest(used_count − 1, 0)`) in the same transaction. See {@link http://localhost:3002/docs/features/booking-rules#cancel | Cancel} and {@link http://localhost:3002/docs/features/promo-codes#release | Promo code release}.
    */
   async cancelWithEvent(
     businessId: string,
@@ -445,6 +508,22 @@ export class BookingsRepository {
       const updatedBooking = updatedBookings[0];
       if (updatedBooking === undefined) {
         return undefined;
+      }
+
+      const releasedRedemptions = await transaction
+        .update(promoRedemptions)
+        .set({ releasedAt: cancelledAt })
+        .where(and(eq(promoRedemptions.bookingId, bookingId), isNull(promoRedemptions.releasedAt)))
+        .returning({ promoCodeId: promoRedemptions.promoCodeId });
+
+      for (const releasedRedemption of releasedRedemptions) {
+        await transaction
+          .update(promoCodes)
+          .set({
+            usedCount: sql`greatest(${promoCodes.usedCount} - 1, 0)`,
+            updatedAt: new Date(),
+          })
+          .where(eq(promoCodes.id, releasedRedemption.promoCodeId));
       }
 
       await transaction.insert(bookingEvents).values({

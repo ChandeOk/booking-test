@@ -115,8 +115,12 @@ description: Модель pricing_rules, специфичность и конф�
   относится с конца: сначала последнему сегменту; если его сумма стала бы отрицательной — он
   обнуляется, остаток переносится к предыдущему, и так далее. Поэтому **`Σ segments[].amount ===
   baseAmount` всегда**, а суммы сегментов не бывают отрицательными.
-- В ответе `quoteResponseSchema`: `discountAmount = 0`, `totalAmount = baseAmount` — промокоды
-  подключаются в этапе 8 (поле `promoCode` запроса сейчас принимается контрактом и игнорируется).
+- В ответе `quoteResponseSchema`: `baseAmount` — база по правилам, `discountAmount` — скидка
+  промокода (0, если `promoCode` не передан), `totalAmount = baseAmount − discountAmount`.
+  Промокод проверяется на применимость и считается `calculatePromoDiscountAmount`
+  ([промокоды](/docs/features/promo-codes#discount-types)); неприменимый код даёт `422 PROMO_CODE_*`.
+  При переносе брони с закреплённым промокодом скидка пересчитывается без повторной проверки
+  условий ([перенос](/docs/features/promo-codes#reschedule)).
 - Один и тот же результат `calculateQuote` используется для quote и для создания/переноса брони
   ([бронирование](/docs/features/booking-rules#create)).
 
@@ -162,8 +166,8 @@ description: Модель pricing_rules, специфичность и конф�
 | `POST /api/businesses/:businessId/halls/:hallId/pricing-rules` | `201` | участник | создать правило (`createPricingRuleSchema`, `pricePerHour ≥ 0`); `409 PRICING_RULE_CONFLICT` при неоднозначном пересечении |
 | `PATCH /api/businesses/:businessId/halls/:hallId/pricing-rules/:ruleId` | `200` | участник | изменить правило (`updatePricingRuleSchema`); merged-правило валидируется заново; `422 PRICING_RULE_INVALID`, `409 PRICING_RULE_CONFLICT` |
 | `DELETE /api/businesses/:businessId/halls/:hallId/pricing-rules/:ruleId` | `204` | участник | удалить пользовательское правило; базовое → `409 PRICING_RULE_CONFLICT` |
-| `POST /api/businesses/:businessId/pricing/quote` | `200` | участник | админская котировка (`quoteRequestSchema` → `quoteResponseSchema`); допускается и неактивный зал своего бизнеса |
-| `POST /api/public/businesses/:slug/pricing/quote` | `200` | публичный (`@Public()`) | публичная котировка: бизнес по slug, только **активный** зал этого бизнеса |
+| `POST /api/businesses/:businessId/pricing/quote` | `200` | участник | админская котировка (`quoteRequestSchema` с `promoCode?` → `quoteResponseSchema`); допускается и неактивный зал своего бизнеса |
+| `POST /api/public/businesses/:slug/pricing/quote` | `200` | публичный (`@Public()`) | публичная котировка с `promoCode?`: бизнес по slug, только **активный** зал этого бизнеса |
 
 Правила меняют оба участника — `owner` и `admin` (`AuthGuard` + `BusinessMemberGuard`, как у залов
 и расписания). Чужие идентификаторы: `404 BUSINESS_NOT_FOUND` (чужой бизнес), `404 HALL_NOT_FOUND`
@@ -187,6 +191,7 @@ pricingRuleId, pricePerHour, minutes, amount }] }`.
 | `PRICING_RULE_INVALID` | 422 | доменная проверка merged-правила (`assertValidPricingRule`) не пройдена |
 | `PRICING_RULE_MISSING` | 422 | для сегмента интервала нет подходящего правила (`details`: `from`, `to`, `dayOfWeek`, `totalMinutes`, …) |
 | `INVALID_TIME_RANGE` | 422 | `endsAt <= startsAt`, границы не кратны целой минуте |
+| `PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`, `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT` | 422 | `promoCode` в quote не найден или неприменим к базовой сумме ([промокоды](/docs/features/promo-codes#errors)) |
 | `BOOKING_DURATION_OUT_OF_RANGE` | 422 | длительность вне `30..1440` минут (`details`: `totalMinutes`, `minMinutes`, `maxMinutes`) |
 | `BOOKING_OUTSIDE_WORKING_HOURS` | 422 | интервал не входит в рабочие часы зала по расписанию |
 
@@ -218,14 +223,17 @@ pricingRuleId, pricePerHour, minutes, amount }] }`.
   (`28.12 13:00–14:00`), день недели, минуты, ставка и сумма. Ошибки котировки
   (`BOOKING_OUTSIDE_WORKING_HOURS`, `BOOKING_DURATION_OUT_OF_RANGE`, `PRICING_RULE_MISSING`,
   `INVALID_TIME_RANGE`) выводятся по-русски без повторов запроса (`retry: false`).
+  Поле «Промокод» (`PromoCodeField` + `useAppliedPromoCode`) добавляет `promoCode` в котировку и
+  показывает «База», «Скидка по промокоду −X ₽» и «Итого Y ₽»; неприменимый код снимается с
+  сообщением и пересчётом базовой цены.
 - **TanStack Query:** ключи `['businesses', 'detail', businessId, 'halls', hallId, 'pricing-rules']`
-  и `…, 'quote', startsAt, endsAt` (`features/pricing/queries.ts`); `usePricingRules`,
-  `usePricingQuote`, мутации `useCreatePricingRule`/`useUpdatePricingRule`/`useDeletePricingRule`.
-  Мутации инвалидируют список правил и префикс `…, 'quote'` (калькулятор сразу пересчитывается);
-  успешная котировка кэшируется по интервалу.
+  и `…, 'quote', startsAt, endsAt, promoCode | null` (`features/pricing/queries.ts`);
+  `usePricingRules`, `usePricingQuote`, мутации
+  `useCreatePricingRule`/`useUpdatePricingRule`/`useDeletePricingRule`. Мутации инвалидируют список
+  правил и префикс `…, 'quote'` (калькулятор сразу пересчитывается); успешная котировка кэшируется
+  по интервалу и промокоду.
 - **Деньги:** ввод в рублях (`parseRublesToKopecks` с `allowZero`), отображение
-  `formatKopecksAsRubles`; в API — копейки. В эпоху этапа 8 в калькулятор добавится промокод и
-  `discountAmount`/`totalAmount`.
+  `formatKopecksAsRubles`; в API — копейки.
 
 ## Тесты и ограничения
 
@@ -239,11 +247,14 @@ pricingRuleId, pricePerHour, minutes, amount }] }`.
   изоляция тенантов, CRUD правил (`admin` и `owner`), ставка 0, валидация, `PRICING_RULE_CONFLICT`
   и `PRICING_RULE_INVALID`, запрет удаления базового правила (даже после `PATCH` его окна), админская
   и публичная котировка (включая неактивный зал), `BOOKING_DURATION_OUT_OF_RANGE`,
-  `BOOKING_OUTSIDE_WORKING_HOURS`, `INVALID_TIME_RANGE`, `PRICING_RULE_MISSING`, неизвестный slug.
+  `BOOKING_OUTSIDE_WORKING_HOURS`, `INVALID_TIME_RANGE`, `PRICING_RULE_MISSING`, неизвестный slug;
+  котировка с `percent`/`fixed` промокодом (нормализация кода, скидка больше базы → итог 0, чужой
+  бизнес → `PROMO_CODE_NOT_FOUND`) и отказы `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`,
+  `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT` в админском и публичном quote.
 - Контракты (`packages/contracts/src/contracts.spec.ts`): `pricePerHour = 0` допустим,
   отрицательный — нет; `pricingRuleSchema` с `isFallback`; `getUncoveredPricingIntervals`.
 
-Ограничения прототипа: промокоды и скидки — этап 8 (`discountAmount = 0`, `promoCode` в quote пока
-игнорируется); минимум и максимум длительности проверяются в quote так же, как будут проверяться
-при создании брони; несколько интервалов на день в расписании не поддерживаются; ставка
+Ограничения прототипа: скидки задаются только промокодами
+([промокоды](/docs/features/promo-codes)); минимум и максимум длительности проверяются в quote так
+же, как при создании брони; несколько интервалов на день в расписании не поддерживаются; ставка
 задаётся только за час (без фиксированной цены за бронь).

@@ -14,13 +14,25 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { ApiExceptionFilter } from '../../common/errors/api-exception.filter';
 import { requestContextMiddleware } from '../../common/http/request-context.middleware';
 import { createValidationExceptionFactory } from '../../common/validation/validation-exception.factory';
-import type { BusinessRow, HallRow, HallScheduleRow, PricingRuleRow } from '../../database/schema';
+import type {
+  BusinessRow,
+  HallRow,
+  HallScheduleRow,
+  PricingRuleRow,
+  PromoCodeRow,
+} from '../../database/schema';
 import { AuthGuard } from '../auth/guards/auth.guard';
 import { BusinessMemberGuard } from '../auth/guards/business-member.guard';
 import { SessionService } from '../auth/session.service';
 import { BusinessesRepository } from '../businesses/businesses.repository';
 import { HallsRepository } from '../halls/halls.repository';
 import { HallsService } from '../halls/halls.service';
+import type {
+  CreatePromoCodeRowInput,
+  UpdatePromoCodeRowValues,
+} from '../promo-codes/promo-codes.repository';
+import { PromoCodesRepository } from '../promo-codes/promo-codes.repository';
+import { PromoCodesService } from '../promo-codes/promo-codes.service';
 import { PricingController, PublicPricingController } from './pricing.controller';
 import { PricingService } from './pricing.service';
 import type { CreatePricingRuleRowInput, PricingRulePatch } from './pricing-rules.repository';
@@ -233,11 +245,104 @@ class InMemoryPricingRulesRepository {
   }
 }
 
+class InMemoryPromoCodesRepository {
+  readonly promoCodes: PromoCodeRow[] = [];
+
+  seedPromoCode(promoCodeInput: {
+    businessId: string;
+    code: string;
+    discountType?: PromoCodeRow['discountType'];
+    discountValue?: number;
+    validFrom?: Date | null;
+    validTo?: Date | null;
+    maxUses?: number | null;
+    usedCount?: number;
+    minBookingAmount?: number | null;
+    isActive?: boolean;
+  }): PromoCodeRow {
+    const now = new Date();
+    const promoCodeRow: PromoCodeRow = {
+      id: randomUUID(),
+      businessId: promoCodeInput.businessId,
+      code: promoCodeInput.code,
+      discountType: promoCodeInput.discountType ?? 'percent',
+      discountValue: promoCodeInput.discountValue ?? 10,
+      validFrom: promoCodeInput.validFrom ?? null,
+      validTo: promoCodeInput.validTo ?? null,
+      maxUses: promoCodeInput.maxUses ?? null,
+      usedCount: promoCodeInput.usedCount ?? 0,
+      minBookingAmount: promoCodeInput.minBookingAmount ?? null,
+      isActive: promoCodeInput.isActive ?? true,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.promoCodes.push(promoCodeRow);
+    return promoCodeRow;
+  }
+
+  async listByBusiness(businessId: string): Promise<PromoCodeRow[]> {
+    return this.promoCodes
+      .filter((promoCode) => promoCode.businessId === businessId)
+      .sort(
+        (leftPromoCode, rightPromoCode) =>
+          rightPromoCode.createdAt.getTime() - leftPromoCode.createdAt.getTime() ||
+          leftPromoCode.code.localeCompare(rightPromoCode.code),
+      );
+  }
+
+  async findById(businessId: string, promoCodeId: string): Promise<PromoCodeRow | undefined> {
+    return this.promoCodes.find(
+      (promoCode) => promoCode.businessId === businessId && promoCode.id === promoCodeId,
+    );
+  }
+
+  async findByCode(businessId: string, normalizedCode: string): Promise<PromoCodeRow | undefined> {
+    return this.promoCodes.find(
+      (promoCode) => promoCode.businessId === businessId && promoCode.code === normalizedCode,
+    );
+  }
+
+  async create(promoCodeInput: CreatePromoCodeRowInput): Promise<PromoCodeRow> {
+    const now = new Date();
+    const promoCodeRow: PromoCodeRow = {
+      id: randomUUID(),
+      ...promoCodeInput,
+      usedCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.promoCodes.push(promoCodeRow);
+    return promoCodeRow;
+  }
+
+  async updateById(
+    businessId: string,
+    promoCodeId: string,
+    promoCodeValues: UpdatePromoCodeRowValues,
+  ): Promise<PromoCodeRow | undefined> {
+    const promoCodeIndex = this.promoCodes.findIndex(
+      (promoCode) => promoCode.businessId === businessId && promoCode.id === promoCodeId,
+    );
+    const existingPromoCode = this.promoCodes[promoCodeIndex];
+    if (existingPromoCode === undefined) {
+      return undefined;
+    }
+    const updatedPromoCode: PromoCodeRow = {
+      ...existingPromoCode,
+      ...promoCodeValues,
+      updatedAt: new Date(),
+    };
+    this.promoCodes[promoCodeIndex] = updatedPromoCode;
+    return updatedPromoCode;
+  }
+}
+
 describe('Pricing HTTP flow', () => {
   let app: INestApplication;
   let businessesRepository: InMemoryBusinessesRepository;
   let hallsRepository: InMemoryHallsRepository;
   let pricingRulesRepository: InMemoryPricingRulesRepository;
+  let promoCodesRepository: InMemoryPromoCodesRepository;
   let sessionService: SessionService;
   let pricingService: PricingService;
 
@@ -258,6 +363,7 @@ describe('Pricing HTTP flow', () => {
     businessesRepository = new InMemoryBusinessesRepository();
     hallsRepository = new InMemoryHallsRepository();
     pricingRulesRepository = new InMemoryPricingRulesRepository();
+    promoCodesRepository = new InMemoryPromoCodesRepository();
 
     const moduleRef = await Test.createTestingModule({
       imports: [
@@ -269,12 +375,14 @@ describe('Pricing HTTP flow', () => {
       controllers: [PricingController, PublicPricingController],
       providers: [
         PricingService,
+        PromoCodesService,
         HallsService,
         BusinessMemberGuard,
         SessionService,
         { provide: BusinessesRepository, useValue: businessesRepository },
         { provide: HallsRepository, useValue: hallsRepository },
         { provide: PricingRulesRepository, useValue: pricingRulesRepository },
+        { provide: PromoCodesRepository, useValue: promoCodesRepository },
         { provide: APP_GUARD, useClass: AuthGuard },
       ],
     }).compile();
@@ -299,6 +407,7 @@ describe('Pricing HTTP flow', () => {
     hallsRepository.halls.length = 0;
     hallsRepository.schedules.length = 0;
     pricingRulesRepository.rules.length = 0;
+    promoCodesRepository.promoCodes.length = 0;
 
     ownerUserId = randomUUID();
     adminUserId = randomUUID();
@@ -801,5 +910,153 @@ describe('Pricing HTTP flow', () => {
       })
       .expect(422);
     expect(outsideWorkingHoursQuote.body.code).toBe('BOOKING_OUTSIDE_WORKING_HOURS');
+  });
+
+  it('calculates admin and public quotes with percent and fixed promo codes', async () => {
+    promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'DEMO10',
+      discountType: 'percent',
+      discountValue: 10,
+    });
+
+    // Lower-case and spaces are normalized by the contract; 10:00–11:00 Moscow time costs 1500 rubles.
+    const adminQuote = await request(app.getHttpServer())
+      .post(`/api/businesses/${businessAId}/pricing/quote`)
+      .set('Cookie', ownerCookie)
+      .send({
+        hallId: hallA1Id,
+        startsAt: '2026-12-28T07:00:00.000Z',
+        endsAt: '2026-12-28T08:00:00.000Z',
+        promoCode: '  demo10 ',
+      })
+      .expect(200);
+    expect(adminQuote.body).toMatchObject({
+      baseAmount: 150_000,
+      discountAmount: 15_000,
+      totalAmount: 135_000,
+      totalMinutes: 60,
+    });
+
+    const publicQuote = await request(app.getHttpServer())
+      .post('/api/public/businesses/studio-a/pricing/quote')
+      .send({
+        hallId: hallA1Id,
+        startsAt: '2026-12-28T07:00:00.000Z',
+        endsAt: '2026-12-28T08:00:00.000Z',
+        promoCode: 'DEMO10',
+      })
+      .expect(200);
+    expect(publicQuote.body).toMatchObject({
+      baseAmount: 150_000,
+      discountAmount: 15_000,
+      totalAmount: 135_000,
+    });
+
+    promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'BIGFIXED',
+      discountType: 'fixed',
+      discountValue: 500_000,
+    });
+    const fixedQuote = await request(app.getHttpServer())
+      .post(`/api/businesses/${businessAId}/pricing/quote`)
+      .set('Cookie', ownerCookie)
+      .send({
+        hallId: hallA1Id,
+        startsAt: '2026-12-28T07:00:00.000Z',
+        endsAt: '2026-12-28T08:00:00.000Z',
+        promoCode: 'BIGFIXED',
+      })
+      .expect(200);
+    expect(fixedQuote.body).toMatchObject({
+      baseAmount: 150_000,
+      discountAmount: 150_000,
+      totalAmount: 0,
+    });
+
+    // A promo code of another business is not visible through the tenant-scoped quote.
+    promoCodesRepository.seedPromoCode({
+      businessId: businessBId,
+      code: 'OTHER10',
+      discountType: 'percent',
+      discountValue: 10,
+    });
+    const foreignPromoQuote = await request(app.getHttpServer())
+      .post(`/api/businesses/${businessAId}/pricing/quote`)
+      .set('Cookie', ownerCookie)
+      .send({
+        hallId: hallA1Id,
+        startsAt: '2026-12-28T07:00:00.000Z',
+        endsAt: '2026-12-28T08:00:00.000Z',
+        promoCode: 'OTHER10',
+      })
+      .expect(422);
+    expect(foreignPromoQuote.body.code).toBe('PROMO_CODE_NOT_FOUND');
+  });
+
+  it('rejects inapplicable promo codes in quotes with PROMO_CODE_* errors', async () => {
+    const quoteBody = {
+      hallId: hallA1Id,
+      startsAt: '2026-12-28T07:00:00.000Z',
+      endsAt: '2026-12-28T08:00:00.000Z',
+    };
+    const quoteWithCode = (promoCode: string) =>
+      request(app.getHttpServer())
+        .post(`/api/businesses/${businessAId}/pricing/quote`)
+        .set('Cookie', ownerCookie)
+        .send({ ...quoteBody, promoCode });
+
+    const unknownCodeResponse = await quoteWithCode('UNKNOWN').expect(422);
+    expect(unknownCodeResponse.body.code).toBe('PROMO_CODE_NOT_FOUND');
+
+    promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'OFF',
+      isActive: false,
+    });
+    const inactiveResponse = await quoteWithCode('OFF').expect(422);
+    expect(inactiveResponse.body.code).toBe('PROMO_CODE_INACTIVE');
+
+    promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'SOON',
+      validFrom: new Date(Date.now() + 3_600_000),
+    });
+    const notStartedResponse = await quoteWithCode('SOON').expect(422);
+    expect(notStartedResponse.body.code).toBe('PROMO_CODE_INACTIVE');
+    expect(notStartedResponse.body.details).toMatchObject({ reason: 'not_started' });
+
+    promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'OLD',
+      validTo: new Date(Date.now() - 3_600_000),
+    });
+    const expiredResponse = await quoteWithCode('OLD').expect(422);
+    expect(expiredResponse.body.code).toBe('PROMO_CODE_EXPIRED');
+
+    promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'USED',
+      maxUses: 1,
+      usedCount: 1,
+    });
+    const limitResponse = await quoteWithCode('USED').expect(422);
+    expect(limitResponse.body.code).toBe('PROMO_CODE_LIMIT_REACHED');
+
+    promoCodesRepository.seedPromoCode({
+      businessId: businessAId,
+      code: 'MIN2000',
+      minBookingAmount: 200_000,
+    });
+    const minAmountResponse = await quoteWithCode('MIN2000').expect(422);
+    expect(minAmountResponse.body.code).toBe('PROMO_CODE_MIN_AMOUNT');
+    expect(minAmountResponse.body.details).toMatchObject({ minBookingAmount: 200_000 });
+
+    const publicLimitResponse = await request(app.getHttpServer())
+      .post('/api/public/businesses/studio-a/pricing/quote')
+      .send({ ...quoteBody, promoCode: 'USED' })
+      .expect(422);
+    expect(publicLimitResponse.body.code).toBe('PROMO_CODE_LIMIT_REACHED');
   });
 });

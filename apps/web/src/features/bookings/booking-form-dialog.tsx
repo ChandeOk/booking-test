@@ -31,13 +31,20 @@ import { formatRussianPhoneInput } from '../auth/phone-format';
 import { formatMinuteOfDay, parseTimeOfDay } from '../halls/schedule-time';
 import { getPricingErrorMessage } from '../pricing/pricing-error-messages';
 import { usePricingQuote } from '../pricing/queries';
+import { PromoCodeField } from '../promo-codes/promo-code-field';
+import {
+  getPromoCodeRejectionMessage,
+  isPromoCodeError,
+} from '../promo-codes/promo-error-messages';
+import { usePromoCodes } from '../promo-codes/queries';
+import { useAppliedPromoCode } from '../promo-codes/use-applied-promo-code';
 import { getBookingErrorMessage } from './booking-error-messages';
 import {
   BOOKING_DURATION_OPTIONS,
   formatDurationLabel,
   getBookingDurationMinutes,
 } from './booking-format';
-import { useCreateBooking, useRescheduleBooking } from './queries';
+import { useCreateBooking, useRescheduleBooking, useRescheduleQuote } from './queries';
 
 /**
  * Values pre-filled when a free calendar slot is clicked.
@@ -76,11 +83,16 @@ interface BookingFormFieldErrors {
  * Controlled dialog for creating a booking or rescheduling an existing one.
  *
  * @param props - Mode, business/hall context, prefill or edited booking and close callback.
- * @returns Dialog with date, start time, duration, optional client fields and live quote preview.
- * @remarks The price and interval validity come from `usePricingQuote` (`POST /api/businesses/:businessId/pricing/quote`);
- * `409 BOOKING_SLOT_TAKEN` is shown in the dialog and triggers a calendar refresh via the mutation hook. In create mode
- * the client phone is masked as `+7 (900) 000-00-00` and normalized to `+7XXXXXXXXXX` before sending. `promoCode` is not
- * exposed until stage 8. See {@link http://localhost:3002/docs/features/admin-calendar#dialogs | Booking dialogs}.
+ * @returns Dialog with date, start time, duration, optional client fields, promo code field and live quote preview.
+ * @remarks In create mode the price comes from `usePricingQuote` (`POST /api/businesses/:businessId/pricing/quote`)
+ * with the applied `promoCode`; an inapplicable code is dropped with an explanatory message and the base quote is
+ * requested again. The client phone is masked as `+7 (900) 000-00-00` and normalized to `+7XXXXXXXXXX` before sending.
+ * In reschedule mode the price comes from `useRescheduleQuote`
+ * (`POST /api/businesses/:businessId/bookings/:bookingId/quote`), which recalculates the locked promo code of the
+ * booking without re-checking its eligibility; the code is shown read-only. `409 BOOKING_SLOT_TAKEN` is shown in the
+ * dialog and triggers a calendar refresh via the mutation hook. See
+ * {@link http://localhost:3002/docs/features/admin-calendar#dialogs | Booking dialogs} and
+ * {@link http://localhost:3002/docs/features/promo-codes#frontend | Promo codes frontend}.
  */
 export function BookingFormDialog({
   open,
@@ -94,6 +106,18 @@ export function BookingFormDialog({
 }: BookingFormDialogProps) {
   const createBookingMutation = useCreateBooking(businessId);
   const rescheduleBookingMutation = useRescheduleBooking(businessId);
+  const isCreateMode = mode === 'create';
+  const promoCodesQuery = usePromoCodes(businessId);
+  const {
+    promoCodeInput,
+    setPromoCodeInput,
+    appliedPromoCode,
+    promoError,
+    applyPromoCode,
+    clearPromoCode,
+    resetPromoCode,
+    rejectPromoCode,
+  } = useAppliedPromoCode();
 
   const [localDate, setLocalDate] = useState('');
   const [startsAtText, setStartsAtText] = useState('10:00');
@@ -123,7 +147,8 @@ export function BookingFormDialog({
     }
     setFieldErrors({});
     setFormError(null);
-  }, [open, mode, booking, prefill, businessTimeZone]);
+    resetPromoCode();
+  }, [open, mode, booking, prefill, businessTimeZone, resetPromoCode]);
 
   const hallId =
     mode === 'reschedule' && booking !== undefined ? booking.hallId : (prefill?.hallId ?? '');
@@ -140,7 +165,38 @@ export function BookingFormDialog({
           durationMinutes,
           businessTimeZone,
         );
-  const quoteQuery = usePricingQuote(businessId, hallId, quoteInterval);
+  const pricingQuoteQuery = usePricingQuote(
+    businessId,
+    hallId,
+    isCreateMode ? quoteInterval : null,
+    appliedPromoCode ?? undefined,
+  );
+  const rescheduleQuoteQuery = useRescheduleQuote(
+    businessId,
+    booking?.id ?? '',
+    isCreateMode ? null : quoteInterval,
+  );
+  const quoteQuery = isCreateMode ? pricingQuoteQuery : rescheduleQuoteQuery;
+
+  useEffect(() => {
+    if (
+      appliedPromoCode === null ||
+      !pricingQuoteQuery.isError ||
+      !isPromoCodeError(pricingQuoteQuery.error)
+    ) {
+      return;
+    }
+    rejectPromoCode(
+      getPromoCodeRejectionMessage(pricingQuoteQuery.error) ?? 'Промокод не применён к этой брони.',
+    );
+  }, [appliedPromoCode, pricingQuoteQuery.isError, pricingQuoteQuery.error, rejectPromoCode]);
+
+  const isRescheduleWithPromoCode = !isCreateMode && booking?.promoCodeId != null;
+  const lockedPromoCode =
+    booking?.promoCodeId == null
+      ? null
+      : (promoCodesQuery.data?.find((promoCode) => promoCode.id === booking.promoCodeId)?.code ??
+        null);
 
   const durationOptions = [...BOOKING_DURATION_OPTIONS];
   if (!durationOptions.some((durationItem) => durationItem.value === durationOption)) {
@@ -156,7 +212,6 @@ export function BookingFormDialog({
     }
   }
 
-  const isCreateMode = mode === 'create';
   const isSubmitDisabled =
     isSubmitting ||
     quoteInterval === null ||
@@ -185,18 +240,40 @@ export function BookingFormDialog({
       </p>
     );
   } else if (quoteQuery.data !== undefined) {
+    const quoteData = quoteQuery.data;
+    let discountLabel = 'Скидка';
+    if (isCreateMode && appliedPromoCode !== null) {
+      discountLabel = `Скидка по промокоду ${appliedPromoCode}`;
+    }
     quotePreviewContent = (
       <>
-        <p className="font-semibold text-foreground">
-          Стоимость: {formatKopecksAsRubles(quoteQuery.data.totalAmount)}
-        </p>
+        {quoteData.discountAmount > 0 ? (
+          <dl className="flex flex-col gap-xs">
+            <div className="flex items-center justify-between gap-md text-muted-foreground">
+              <dt>Базовая стоимость</dt>
+              <dd>{formatKopecksAsRubles(quoteData.baseAmount)}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-md text-primary">
+              <dt>{discountLabel}</dt>
+              <dd>−{formatKopecksAsRubles(quoteData.discountAmount)}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-md font-semibold text-foreground">
+              <dt>Итого</dt>
+              <dd>{formatKopecksAsRubles(quoteData.totalAmount)}</dd>
+            </div>
+          </dl>
+        ) : (
+          <p className="font-semibold text-foreground">
+            Стоимость: {formatKopecksAsRubles(quoteData.totalAmount)}
+          </p>
+        )}
         <p className="mt-xs text-xs text-muted-foreground">
           {formatLocalIntervalInTimeZone(
             quoteInterval.startsAt,
             quoteInterval.endsAt,
             businessTimeZone,
           )}{' '}
-          · {formatDurationLabel(quoteQuery.data.totalMinutes)} · без скидки (промокоды — этап 8)
+          · {formatDurationLabel(quoteData.totalMinutes)}
         </p>
       </>
     );
@@ -235,12 +312,14 @@ export function BookingFormDialog({
         if (normalizedPhone === null) {
           return;
         }
+        const promoCodeField = appliedPromoCode === null ? {} : { promoCode: appliedPromoCode };
         const createdBooking = await createBookingMutation.mutateAsync({
           hallId,
           startsAt: quoteInterval.startsAt,
           endsAt: quoteInterval.endsAt,
           clientName: clientName.trim(),
           clientPhone: normalizedPhone,
+          ...promoCodeField,
         });
         toast('Бронь создана', {
           description: `${createdBooking.clientName} · ${formatLocalIntervalInTimeZone(
@@ -417,6 +496,35 @@ export function BookingFormDialog({
                 )}
               </Field>
             </div>
+          ) : null}
+
+          {isCreateMode ? (
+            <PromoCodeField
+              inputName="bookingPromoCode"
+              promoCodeInput={promoCodeInput}
+              appliedPromoCode={appliedPromoCode}
+              promoError={promoError}
+              disabled={isSubmitting}
+              onPromoCodeInputChange={setPromoCodeInput}
+              onApply={applyPromoCode}
+              onClear={clearPromoCode}
+            />
+          ) : null}
+
+          {isRescheduleWithPromoCode ? (
+            <Field name="bookingLockedPromoCode">
+              <FieldLabel>Промокод</FieldLabel>
+              <Input
+                name="bookingLockedPromoCode"
+                value={lockedPromoCode ?? 'Закреплён за бронью'}
+                readOnly
+                disabled
+              />
+              <FieldDescription>
+                Код закреплён за бронью: скидка пересчитается от новой стоимости без повторной
+                проверки срока, лимита и минимальной суммы.
+              </FieldDescription>
+            </Field>
           ) : null}
 
           <div className="rounded-control border border-border bg-background px-md py-3 text-sm">

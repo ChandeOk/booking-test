@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Field,
   FieldDescription,
@@ -18,6 +18,12 @@ import {
 } from '../../lib/business-time';
 import { formatKopecksAsRubles } from '../../lib/money';
 import { parseTimeOfDay, WEEKDAY_NAMES } from '../halls/schedule-time';
+import { PromoCodeField } from '../promo-codes/promo-code-field';
+import {
+  getPromoCodeRejectionMessage,
+  isPromoCodeError,
+} from '../promo-codes/promo-error-messages';
+import { useAppliedPromoCode } from '../promo-codes/use-applied-promo-code';
 import { getPricingErrorMessage } from './pricing-error-messages';
 import { usePricingQuote } from './queries';
 
@@ -50,7 +56,7 @@ const DURATION_OPTIONS = [
  *
  * @param props - Business id, hall id and business IANA timezone.
  * @returns Calculator card backed by `POST /api/businesses/:businessId/pricing/quote`.
- * @remarks Shows server quote errors in Russian (`BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`, …). See {@link http://localhost:3002/docs/features/pricing#frontend | Pricing frontend}.
+ * @remarks Shows server quote errors in Russian (`BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`, …). An optional promo code is passed to the quote and the result shows the base amount, the discount (`Скидка −X ₽`) and the total (`Итого Y ₽`); an inapplicable code is dropped with an explanatory message. See {@link http://localhost:3002/docs/features/pricing#frontend | Pricing frontend} and {@link http://localhost:3002/docs/features/promo-codes#frontend | Promo codes frontend}.
  */
 export function PricingCalculator({
   businessId,
@@ -60,6 +66,15 @@ export function PricingCalculator({
   const [localDate, setLocalDate] = useState(() => getTodayDateInTimeZone(businessTimeZone));
   const [startsAtText, setStartsAtText] = useState('10:00');
   const [durationOption, setDurationOption] = useState('60');
+  const {
+    promoCodeInput,
+    setPromoCodeInput,
+    appliedPromoCode,
+    promoError,
+    applyPromoCode,
+    clearPromoCode,
+    rejectPromoCode,
+  } = useAppliedPromoCode();
 
   const startsAtMinute = parseTimeOfDay(startsAtText);
   const durationMinutes = Number(durationOption);
@@ -72,7 +87,21 @@ export function PricingCalculator({
           durationMinutes,
           businessTimeZone,
         );
-  const quoteQuery = usePricingQuote(businessId, hallId, quoteInterval);
+  const quoteQuery = usePricingQuote(
+    businessId,
+    hallId,
+    quoteInterval,
+    appliedPromoCode ?? undefined,
+  );
+
+  useEffect(() => {
+    if (appliedPromoCode === null || !quoteQuery.isError || !isPromoCodeError(quoteQuery.error)) {
+      return;
+    }
+    rejectPromoCode(
+      getPromoCodeRejectionMessage(quoteQuery.error) ?? 'Промокод не применён к этому интервалу.',
+    );
+  }, [appliedPromoCode, quoteQuery.isError, quoteQuery.error, rejectPromoCode]);
 
   return (
     <aside className="flex flex-col gap-md rounded-card border border-border bg-card p-lg shadow-sm">
@@ -133,6 +162,16 @@ export function PricingCalculator({
         </Field>
       </div>
 
+      <PromoCodeField
+        inputName="calculatorPromoCode"
+        promoCodeInput={promoCodeInput}
+        appliedPromoCode={appliedPromoCode}
+        promoError={promoError}
+        onPromoCodeInputChange={setPromoCodeInput}
+        onApply={applyPromoCode}
+        onClear={clearPromoCode}
+      />
+
       {quoteInterval === null ? (
         <FieldDescription>
           Укажите дату и время начала в формате ЧЧ:ММ (например, 10:00), чтобы рассчитать стоимость.
@@ -155,12 +194,30 @@ export function PricingCalculator({
       {quoteQuery.isSuccess && quoteQuery.data !== undefined ? (
         <div className="flex flex-col gap-sm">
           <div className="rounded-control border border-border bg-background px-md py-3">
-            <p className="text-xs font-semibold tracking-wide text-primary uppercase">Итого</p>
+            <p className="text-xs font-semibold tracking-wide text-primary uppercase">
+              {quoteQuery.data.discountAmount > 0 ? 'Итого' : 'Стоимость'}
+            </p>
             <p className="mt-xs text-2xl font-bold text-foreground">
               {formatKopecksAsRubles(quoteQuery.data.totalAmount)}
             </p>
+            {quoteQuery.data.discountAmount > 0 ? (
+              <div className="mt-xs flex flex-col gap-xs text-xs">
+                <p className="flex items-center justify-between gap-md text-muted-foreground">
+                  <span>База</span>
+                  <span>{formatKopecksAsRubles(quoteQuery.data.baseAmount)}</span>
+                </p>
+                <p className="flex items-center justify-between gap-md font-medium text-primary">
+                  <span>
+                    {appliedPromoCode === null
+                      ? 'Скидка'
+                      : `Скидка по промокоду ${appliedPromoCode}`}
+                  </span>
+                  <span>−{formatKopecksAsRubles(quoteQuery.data.discountAmount)}</span>
+                </p>
+              </div>
+            ) : null}
             <p className="mt-xs text-xs text-muted-foreground">
-              {quoteQuery.data.totalMinutes} мин · без скидки (промокоды — этап 8)
+              {quoteQuery.data.totalMinutes} мин · предпросмотр по текущим правилам
             </p>
           </div>
 

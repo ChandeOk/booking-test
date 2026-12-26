@@ -3,24 +3,276 @@ title: Промокоды и скидки
 description: Процентные и фиксированные скидки, лимиты, применение при бронировании, перенос и отмена (этап 8)
 ---
 
-Раздел будет наполнен в **этапе 8**. Контракты — `packages/contracts/src/promo.ts`
-(`createPromoCodeSchema`, `updatePromoCodeSchema`, `promoCodeSchema`, `promoCodeValueSchema`),
-таблицы — `promo_codes`, `promo_redemptions`.
+Этап 8 закрывает опцию «Промокоды и скидки» из требования 3.6 (`DESC.md`): администратор управляет
+промокодами, код применяется при бронировании в админке и на публичной странице, скидка
+отображается в цене и корректно пересчитывается при переносе и отмене. Контракты —
+`packages/contracts/src/promo.ts` (`createPromoCodeSchema`, `updatePromoCodeSchema`,
+`promoCodeSchema`, `promoCodeValueSchema`), таблицы — `promo_codes` и `promo_redemptions`
+(`apps/api/src/database/schema/bookings.ts`, созданы baseline-миграцией `0001_core_schema.sql`),
+модуль — `apps/api/src/modules/promo-codes/`.
 
-Планируемое поведение:
+## Модель и хранение [#model]
 
-- CRUD промокодов бизнеса: код нормализуется (trim + upper-case, `[A-Za-z0-9_-]`, 3–32 символа),
-  уникален в пределах бизнеса; `discountType` — `percent` (1–100) или `fixed` (копейки > 0);
-  `validFrom`/`validTo`, `maxUses`, `minBookingAmount`, `isActive`;
-- применение в админском и публичном создании брони и в котировке (`promoCode?`):
-  проверка активности, срока, лимита и минимальной суммы; лимит списывается атомарно
-  (`used_count + 1 ... where used_count < max_uses`) в транзакции создания брони вместе с записью
-  `promo_redemptions`;
-- расчёт скидки: `percent` — `round half-up(base × percent / 100)`, `fixed` — `min(value, base)`;
-  итог `total = base − discount ≥ 0`; один промокод на бронь;
-- перенос брони: базовая стоимость и скидка пересчитываются с тем же промокодом (срок и лимит
-  повторно не проверяются);
-- отмена: `released_at` заполняется, `used_count` уменьшается атомарно (не ниже 0), код снова
-  доступен в пределах лимита;
-- ошибки: `PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`,
-  `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT`, `PROMO_CODE_INVALID`.
+`promo_codes`:
+
+| Поле | Смысл |
+| --- | --- |
+| `business_id` | тенант; все запросы скоупятся по `business_id` через `BusinessMemberGuard` |
+| `code` | нормализованный код (trim + upper-case); уникален в пределах бизнеса (`promo_codes_business_code_unique`) |
+| `discount_type` | `percent` (1–100) или `fixed` (копейки, > 0) |
+| `discount_value` | процент или сумма в копейках; CHECK `> 0` и `<= 100` для `percent` |
+| `valid_from`, `valid_to` | опциональное окно действия `[validFrom, validTo)`; CHECK `valid_from < valid_to` |
+| `max_uses`, `used_count` | опциональный лимит использований и счётчик списаний; CHECK `used_count >= 0`, `max_uses > 0` |
+| `min_booking_amount` | опциональная минимальная базовая сумма брони (копейки, ≥ 0) |
+| `is_active` | активность; `DELETE` — мягкая деактивация (`false`), `PATCH { isActive: true }` возвращает код |
+| `created_at`, `updated_at` | метки времени |
+
+`promo_redemptions` — факт применения промокода к брони: `promo_code_id`, `booking_id`
+(`promo_redemptions_booking_unique` — один промокод на бронь), `client_user_id` (nullable: клиент
+публичной брони или найденный по телефону пользователь админской брони), `discount_amount ≥ 0`,
+`created_at`, `released_at` (заполняется при отмене брони).
+
+Нормализация кода: `promoCodeValueSchema` (контракт) и `normalizePromoCode` (домен) делают
+`trim()` и `toUpperCase()`; допустимы латинские буквы, цифры, `_` и `-`, длина 3–32. Поэтому
+`demo10`, ` Demo10 ` и `DEMO10` — один и тот же код. Демо-данные создают `DEMO10` (10 %, лимит 100
+использований, `apps/api/src/database/seed.ts`).
+
+Сервис `PromoCodesService` (`apps/api/src/modules/promo-codes/promo-codes.service.ts`) отвечает за
+CRUD и за разрешение кода для котировки и брони; маппер `mapPromoCodeRow` отдаёт сущность
+`promoCodeSchema` с ISO-датами. Модуль импортирует `BusinessesModule` (репозиторий для
+`BusinessMemberGuard`) и экспортирует `PromoCodesService` для `PricingModule` и `BookingsModule`;
+`PromoCodesRepository` — тенантный репозиторий с запросами по `business_id`.
+
+## Типы скидок и округление [#discount-types]
+
+Доменные функции — `apps/api/src/modules/promo-codes/domain/promo.ts`:
+
+- **`percent` (1–100)** — `calculatePromoDiscountAmount` считает
+  `roundHalfUpDivide(baseAmount × discountValue, 100)` (та же half-up арифметика, что и в
+  [тарифах](/docs/features/pricing#rounding)). Примеры: `150 000 × 10 % = 15 000`;
+  `12 345 × 7 % = 864,15 → 864`; `12 350 × 5 % = 617,5 → 618`. При 100 % скидка равна базе.
+- **`fixed` (копейки > 0)** — `min(discountValue, baseAmount)`: скидка не превышает базу, поэтому
+  `totalAmount = baseAmount − discountAmount ≥ 0` (скидка `500 000` на базу `150 000` даёт скидку
+  `150 000` и итог `0`). При нулевой базе (тариф `0 ₽/час` допустим) скидка равна `0`.
+
+На бронь применяется **один** промокод: `bookings.promo_code_id` — одна колонка, а
+`promo_redemptions.booking_id` уникален. `totalAmount = baseAmount − discountAmount` проверяется
+CHECK-ограничением `bookings_amounts_check`.
+
+## Применимость [#eligibility]
+
+Чистая функция `findPromoCodeRejection(promoCode, { baseAmount, now })` проверяет условия по
+порядку и возвращает первое нарушение (или `null`):
+
+1. **Активность** — `isActive = false` → `PROMO_CODE_INACTIVE` (`details.reason = 'deactivated'`).
+2. **Начало срока** — `now < validFrom` → `PROMO_CODE_INACTIVE` (`details.reason = 'not_started'`,
+   `details.validFrom`): код ещё не действует.
+3. **Окончание срока** — `now >= validTo` → `PROMO_CODE_EXPIRED` (`details.validTo`): окно
+   полуоткрытое, момент `validTo` уже не действует.
+4. **Лимит** — `maxUses !== null && usedCount >= maxUses` → `PROMO_CODE_LIMIT_REACHED`
+   (`details.maxUses`).
+5. **Минимальная сумма** — `minBookingAmount !== null && baseAmount < minBookingAmount` →
+   `PROMO_CODE_MIN_AMOUNT` (`details.minBookingAmount`, `details.baseAmount`): сравнивается
+   базовая стоимость **до** скидки.
+
+Поиск кода — по нормализованному значению внутри бизнеса; неизвестный или чужой код →
+`PROMO_CODE_NOT_FOUND` (`details.promoCode`). `validFrom`/`validTo`/`maxUses`/`minBookingAmount`
+опциональны: `null` снимает соответствующее ограничение.
+
+## Применение при бронировании и в quote [#booking]
+
+`PricingService.quoteForAdmin` и `quoteForPublic` принимают `promoCode?` из
+`quoteRequestSchema` (`{ hallId, startsAt, endsAt, promoCode? }`). После расчёта `baseAmount`
+`PromoCodesService.resolvePromoCode` находит код, проверяет применимость
+(`findPromoCodeRejection`) и считает скидку:
+
+- успех — `quoteResponseSchema` с `baseAmount`, `discountAmount > 0` (или `0` для кода с нулевой
+  базой), `totalAmount = baseAmount − discountAmount`;
+- неприменимый код — `422` с одним из `PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`,
+  `PROMO_CODE_EXPIRED`, `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT`; в админском и публичном
+  quote ошибки одинаковы.
+
+Создание брони (`POST /api/businesses/:businessId/bookings` и
+`POST /api/public/businesses/:slug/bookings`, поле `promoCode?`):
+
+1. `quoteForAdmin` / `quoteForPublic` с `promoCode` проверяет код и интервал;
+2. `BookingsService` ещё раз разрешает код для брони (`resolvePromoCode`) и фиксирует
+   `promoCodeId`, `discountAmount = baseAmount × скидка`, `totalAmount = baseAmount − discountAmount`;
+3. `BookingsRepository.createWithEvent` в **одной транзакции** с вставкой брони и события
+   `created`:
+   - атомарно списывает лимит:
+     `UPDATE promo_codes SET used_count = used_count + 1, updated_at = now() WHERE id = $1 AND (max_uses IS NULL OR used_count < max_uses) RETURNING id` —
+     если строка не вернулась, бросается `PROMO_CODE_LIMIT_REACHED` и вся транзакция
+     откатывается (бронь не создаётся, счётчик не растёт);
+   - вставляет `promo_redemptions` (`promo_code_id`, `booking_id`, `client_user_id`,
+     `discount_amount`): для публичной брони `client_user_id` — клиент сессии, для админской —
+     пользователь, найденный по `clientPhone`, иначе `null`;
+   - при нарушении exclusion-ограничения `bookings_hall_no_overlap` (`409 BOOKING_SLOT_TAKEN`)
+     транзакция откатывается вместе со списанием лимита.
+4. Событие `created` в `payload` дополнительно содержит `promoCodeId`, `promoCode` (строка или
+   `null`), `discountAmount`, `totalAmount`, `baseAmount`.
+
+Если `promoCode` не передан, бронь создаётся без скидки: `discountAmount = 0`,
+`promoCodeId = null`, `totalAmount = baseAmount`, запись в `promo_redemptions` не создаётся.
+
+## Лимиты и повторное использование [#limits]
+
+- `used_count` меняется только транзакциями брони (списание) и отмены (возврат); админский `PATCH`
+  не может его изменить — неизвестные ключи (`usedCount`) вырезаются `z.object()`-схемой.
+- `maxUses = null` — код без лимита. Уменьшение `maxUses` ниже уже использованного `usedCount`
+  разрешено и сразу делает код исчерпанным (`usedCount >= maxUses`).
+- Отмена брони возвращает использование, поэтому код снова доступен в пределах лимита — в том
+  числе при `maxUses = 1` его можно заново применить к новой брони после отмены предыдущей.
+- Гонки двух одновременных броней с последним использованием решаются атомарным условным
+  `UPDATE ... WHERE used_count < max_uses`: одна транзакция получает строку, вторая —
+  `PROMO_CODE_LIMIT_REACHED` и откат.
+
+## Перенос брони [#reschedule]
+
+Политика переноса (`PATCH /api/businesses/:businessId/bookings/:bookingId`):
+
+- базовая стоимость пересчитывается от нового интервала (`PricingService.quoteForReschedule`,
+  те же проверки длительности, рабочих часов и покрытия тарифами);
+- скидка пересчитывается **с тем же промокодом**: `percent` — half-up от новой базы, `fixed` —
+  `min(value, новая база)`; итог `totalAmount = новая база − новая скидка`;
+- срок, лимит, активность и `minBookingAmount` **повторно не проверяются** — промокод уже закреплён
+  за бронью (`PromoCodesService.findLockedPromoCodeRow` возвращает строку даже неактивного,
+  просроченного или исчерпанного кода); при `promoCodeId = null` поведение прежнее (`discountAmount = 0`);
+- в той же транзакции `promo_redemptions.discount_amount` обновляется до новой скидки,
+  `used_count` не меняется, `bookings.promo_code_id` сохраняется; `version` растёт на 1, событие
+  `updated` содержит `baseAmount`, `discountAmount`, `totalAmount`, `promoCodeId`;
+- предпросмотр переноса — `POST /api/businesses/:businessId/bookings/:bookingId/quote` с телом
+  `{ startsAt, endsAt }` (`rescheduleBookingSchema`): возвращает `quoteResponseSchema`, совпадающий
+  с тем, что сохранит `PATCH`; `404 BOOKING_NOT_FOUND` для чужой/неизвестной брони,
+  `409 INVALID_STATUS_TRANSITION` для не-`confirmed`.
+
+## Отмена и возврат лимита [#release]
+
+Отмена брони — и администратором (`POST .../bookings/:bookingId/cancel`), и клиентом
+(`POST /api/me/bookings/:bookingId/cancel`) — в транзакции `BookingsRepository.cancelWithEvent`:
+
+1. бронь переводится в `cancelled` (`cancelled_at = now()`, `version + 1`);
+2. `UPDATE promo_redemptions SET released_at = cancelled_at WHERE booking_id = $1 AND released_at IS NULL RETURNING promo_code_id` —
+   освобождается ровно одна невозвращённая запись;
+3. для освобождённого промокода `used_count = greatest(used_count − 1, 0)` (не ниже нуля);
+4. пишется событие `cancelled` (`payload` содержит `promoCodeId`).
+
+Повторная отмена уже отменённой брони отклоняется `409 INVALID_STATUS_TRANSITION`, поэтому
+двойного возврата лимита не происходит. После отмены код снова доступен для котировок и новых
+броней в пределах лимита.
+
+## API [#api]
+
+Все админские маршруты требуют сессию и членство в бизнесе (`AuthGuard` + `BusinessMemberGuard`);
+управлять промокодами могут и `owner`, и `admin`. Чужой бизнес → `404 BUSINESS_NOT_FOUND`.
+
+| Метод и путь | Успех | Описание |
+| --- | --- | --- |
+| `GET /api/businesses/:businessId/promo-codes` | `200` | список промокодов бизнеса, включая неактивные; сортировка `createdAt` desc, затем `code` asc |
+| `POST /api/businesses/:businessId/promo-codes` | `201` | создать промокод (`createPromoCodeSchema`): `{ code, discountType, discountValue, validFrom?, validTo?, maxUses?, minBookingAmount?, isActive? }`; код нормализуется, `isActive` по умолчанию `true`, `usedCount: 0`; дубликат кода → `409 PROMO_CODE_TAKEN`, несогласованное определение → `422 PROMO_CODE_INVALID` |
+| `PATCH /api/businesses/:businessId/promo-codes/:promoCodeId` | `200` | изменить промокод (`updatePromoCodeSchema`, все поля опциональны); сервис сливает патч со строкой и валидирует итог (`percent <= 100`, `discountValue > 0`, `validTo > validFrom`) → `422 PROMO_CODE_INVALID`; смена кода на занятый → `409 PROMO_CODE_TAKEN` |
+| `DELETE /api/businesses/:businessId/promo-codes/:promoCodeId` | `204` | **мягкая деактивация** (`is_active = false`), идемпотентно; строка, `promo_redemptions` и `bookings.promo_code_id` сохраняются; вернуть код можно через `PATCH { isActive: true }` |
+
+Неизвестный, чужой или некорректный `promoCodeId` в `PATCH`/`DELETE` → `422 PROMO_CODE_NOT_FOUND`
+(все коды `PROMO_CODE_*`, кроме `PROMO_CODE_TAKEN`, отображены на 422 в
+`HTTP_STATUS_BY_ERROR_CODE`).
+
+Котировки с промокодом:
+
+| Метод и путь | Успех | Описание |
+| --- | --- | --- |
+| `POST /api/businesses/:businessId/pricing/quote` | `200` | админская котировка с `promoCode?` → `baseAmount`, `discountAmount`, `totalAmount` |
+| `POST /api/public/businesses/:slug/pricing/quote` | `200` | публичная котировка с `promoCode?`; те же проверки и ошибки |
+| `POST /api/businesses/:businessId/bookings/:bookingId/quote` | `200` | предпросмотр переноса: цена нового интервала с пересчитанным закреплённым промокодом |
+
+## Ошибки [#errors]
+
+Формат единый: `{ code, message, details?, requestId }` ([справочник API](/docs/api-reference#errors)).
+
+| Код | HTTP | Когда возникает |
+| --- | --- | --- |
+| `VALIDATION_FAILED` | 400 | `createPromoCodeSchema` / `updatePromoCodeSchema`: код не 3–32 символов `[A-Za-z0-9_-]`, `discountValue <= 0`, `percent > 100` в самом теле, `validFrom >= validTo` в одном теле, `maxUses < 1`, отрицательный `minBookingAmount` |
+| `PROMO_CODE_TAKEN` | 409 | нормализованный код уже существует в этом бизнесе (создание или смена кода в `PATCH`) |
+| `PROMO_CODE_INVALID` | 422 | итоговое определение после слияния патча некорректно (например, `discountValue: 150` для `percent` или `validTo <= validFrom` после частичного `PATCH`) |
+| `PROMO_CODE_NOT_FOUND` | 422 | код не найден в бизнесе (quote/брони) или неизвестный/чужой/некорректный `promoCodeId` в админском CRUD |
+| `PROMO_CODE_INACTIVE` | 422 | `isActive = false` (`details.reason = 'deactivated'`) или `now < validFrom` (`details.reason = 'not_started'`) |
+| `PROMO_CODE_EXPIRED` | 422 | `now >= validTo` (`details.validTo`) |
+| `PROMO_CODE_LIMIT_REACHED` | 422 | `usedCount >= maxUses`, включая атомарный отказ при гонке (`details.maxUses` или `details.promoCodeId`) |
+| `PROMO_CODE_MIN_AMOUNT` | 422 | `baseAmount < minBookingAmount` (`details.minBookingAmount`, `details.baseAmount`) |
+
+## Примеры [#examples]
+
+Создать промокод (доступно владельцу и администратору):
+
+```bash
+curl -X POST http://localhost:3000/api/businesses/$BUSINESS_ID/promo-codes \
+  -H 'Content-Type: application/json' -b cookies.txt \
+  -d '{"code":" newyear ","discountType":"percent","discountValue":15,"maxUses":50,"minBookingAmount":150000}'
+# 201 { "code": "NEWYEAR", "discountType": "percent", "discountValue": 15,
+#       "maxUses": 50, "usedCount": 0, "minBookingAmount": 150000, "isActive": true, ... }
+```
+
+Котировка с промокодом (час в зале за 1 500 ₽):
+
+```bash
+curl -X POST http://localhost:3000/api/public/businesses/demo-studio/pricing/quote \
+  -H 'Content-Type: application/json' \
+  -d '{"hallId":"'"$HALL_ID"'","startsAt":"2027-03-03T07:00:00.000Z","endsAt":"2027-03-03T08:00:00.000Z","promoCode":"demo10"}'
+# 200 { "baseAmount": 150000, "discountAmount": 15000, "totalAmount": 135000, "totalMinutes": 60, "segments": [...] }
+```
+
+Неприменимый код:
+
+```json
+{
+  "code": "PROMO_CODE_MIN_AMOUNT",
+  "message": "Booking amount is below the promo code minimum",
+  "details": { "minBookingAmount": 250000, "baseAmount": 150000 },
+  "requestId": "…"
+}
+```
+
+## Frontend [#frontend]
+
+- **`/admin/$businessId/promo-codes`** (`apps/web/src/routes/admin/$businessId/promo-codes.tsx`,
+  `features/promo-codes/promo-codes-page.tsx`): пункт «Промокоды» в навигации бизнеса. Список
+  показывает код, бейдж активности, скидку (`10 % от базы` / `300 ₽ (не больше базы)`), срок
+  действия в таймзоне бизнеса, использование `used / max` (или `used / без лимита`) и минимальную
+  сумму; кнопка «Скопировать код» (`CopyButton`), «Изменить», «Деактивировать» / «Активировать»
+  (`DELETE` и `PATCH { isActive: true }`).
+- **`PromoCodeFormDialog`** (`features/promo-codes/promo-code-form-dialog.tsx`): код (вводится в
+  верхнем регистре), тип скидки (`percent` / `fixed`), значение в `%` или `₽`, необязательные
+  «Действует с / до» (`datetime-local` в таймзоне бизнеса, конвертация Luxon), лимит использований,
+  минимальная сумма в рублях, чекбокс «Промокод активен». Локальная валидация и ошибки API
+  показываются по-русски (`getPromoCodeErrorMessage`: `PROMO_CODE_TAKEN`, `PROMO_CODE_INVALID`,
+  `VALIDATION_FAILED`, …).
+- **Поле промокода** (`PromoCodeField` + хук `useAppliedPromoCode`): используется на публичной
+  странице (`/book/$slug`), в диалоге создания брони админа (`BookingFormDialog`, режим `create`)
+  и в калькуляторе стоимости зала. Ввод нормализуется `promoCodeValueSchema`; «Применить»
+  включает `promoCode` в запрос котировки (ключ запроса TanStack Query содержит код), «Убрать» —
+  сбрасывает скидку. Если котировка с кодом вернула `PROMO_CODE_*` (в том числе после смены слота
+  или длительности), хук снимает код, показывает сообщение рядом с полем и запрашивает базовую
+  цену без скидки.
+- **Отображение скидки:** в блоке стоимости показываются «База», «Скидка по промокоду −X ₽» и
+  «Итого Y ₽»; в диалоге подтверждения публичной брони и на экране успеха — те же строки;
+  в карточке брони календаря (блок `−X ₽` и поповер: База / Скидка / Итого), в `/account/bookings`
+  («База … · скидка −…») и в калькуляторе стоимости.
+- **Диалог переноса брони** (`BookingFormDialog`, режим `reschedule`): котировка идёт через
+  `useRescheduleQuote` (`POST /api/businesses/:businessId/bookings/:bookingId/quote`); если у брони
+  есть промокод, показывается поле «Промокод» только для чтения (код из `usePromoCodes`) и
+  пояснение, что скидка пересчитается без повторной проверки срока и лимита.
+- UI ошибок полей: обёртка `FieldError` (`components/ui/field.tsx`) по умолчанию передаёт UI SDK
+  `match={true}`, поэтому серверные и локальные сообщения отображаются сразу после рендера.
+- Футер приложения — «Этап 8 из 11 · онлайн-бронирование, промокоды и кабинет».
+
+## Тесты [#tests]
+
+| Файл | Что проверяет |
+| --- | --- |
+| `apps/api/src/modules/promo-codes/domain/promo.spec.ts` (13) | нормализация кода; `percent`/`fixed`, half-up округление (`12 345 × 7 % → 864`, `12 350 × 5 % → 618`), 100 % и `fixed > base` → итог 0; пересчёт скидки на новую базу при переносе; применимость — неактивен, ещё не начался, истёк на границе `validTo`, лимит исчерпан и освобождён, `minBookingAmount`, приоритет проверок; валидация определения |
+| `apps/api/src/modules/promo-codes/promo-codes.controller.spec.ts` (5) | HTTP-поток CRUD: 401/404 и права `owner`/`admin`; нормализация, дефолты и дубликат кода по бизнесам; валидация полей; слияние `PATCH` и `PROMO_CODE_INVALID`; `PROMO_CODE_TAKEN`; неизменяемость `usedCount`; мягкая деактивация и повторная активация |
+| `apps/api/src/modules/pricing/pricing.controller.spec.ts` (+2) | quote с `percent`/`fixed` в админке и публично, нормализация `' demo10 '`, чужой бизнес; все `PROMO_CODE_*` отказы в котировке |
+| `apps/api/src/modules/bookings/bookings.controller.spec.ts` (+3) | админская бронь с промокодом: скидка, `promo_redemptions`, атомарное списание лимита, отказ `LIMIT_REACHED`, возврат лимита при отмене и повторное использование; `fixed`-скидка и привязка возврата к клиентскому пользователю; ошибки применимости; перенос с пересчётом скидки без перепроверки (неактивен, просрочен, исчерпан, выше минимума) и `POST …/quote` |
+| `apps/api/src/modules/bookings/public-me-bookings.controller.spec.ts` (+2) | публичная бронь с промокодом (скидка в ответе и `/api/me/bookings`, `promo_redemptions` с `clientUserId`), исчерпание лимита, возврат лимита клиентской отменой и повторное использование другим клиентом; отказ неприменимого кода без создания брони |
+
+Итого на этапе 8: `pnpm test` — 198 API + 34 contracts + 3 mock = 235 тестов.

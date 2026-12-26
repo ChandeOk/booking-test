@@ -53,7 +53,7 @@ function RootLayout() {
       <footer className="border-t border-border bg-card">
         <div className="mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-sm px-lg py-md text-sm text-muted-foreground">
           <span>Hall Booking — прототип платформы бронирования залов</span>
-          <span>Этап 7 из 11 · онлайн-бронирование и кабинет</span>
+          <span>Этап 8 из 11 · онлайн-бронирование, промокоды и кабинет</span>
         </div>
       </footer>
 

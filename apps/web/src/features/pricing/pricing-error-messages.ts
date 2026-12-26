@@ -1,4 +1,5 @@
 import { ApiRequestError } from '../../lib/api-client';
+import { getPromoCodeRejectionMessage } from '../promo-codes/promo-error-messages';
 
 /**
  * Converts an API or network error into a Russian user-facing message for pricing forms and the calculator.
@@ -10,6 +11,11 @@ import { ApiRequestError } from '../../lib/api-client';
 export function getPricingErrorMessage(error: unknown): string {
   if (!(error instanceof ApiRequestError)) {
     return 'Не удалось выполнить запрос. Проверьте подключение и попробуйте ещё раз.';
+  }
+
+  const promoCodeMessage = getPromoCodeRejectionMessage(error);
+  if (promoCodeMessage !== null) {
+    return promoCodeMessage;
   }
 
   switch (error.code) {

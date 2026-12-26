@@ -135,13 +135,15 @@ export function usePublicAvailability(slug: string, hallId: string, range: Publi
  * @param slug - Public business slug.
  * @param hallId - Active hall id.
  * @param quoteInterval - UTC interval `{ startsAt, endsAt }` aligned to whole minutes.
+ * @param promoCode - Optional normalized promo code; inapplicable codes fail with `422 PROMO_CODE_*`.
  * @returns Query options returning `QuoteResponse`; quote errors are not retried.
- * @remarks See {@link http://localhost:3002/docs/features/public-booking#frontend | Public booking frontend}.
+ * @remarks See {@link http://localhost:3002/docs/features/public-booking#frontend | Public booking frontend} and {@link http://localhost:3002/docs/features/promo-codes#frontend | Promo codes frontend}.
  */
 export function publicQuoteQueryOptions(
   slug: string,
   hallId: string,
   quoteInterval: { readonly startsAt: string; readonly endsAt: string },
+  promoCode?: string,
 ) {
   return queryOptions({
     queryKey: [
@@ -151,6 +153,7 @@ export function publicQuoteQueryOptions(
       hallId,
       quoteInterval.startsAt,
       quoteInterval.endsAt,
+      promoCode ?? null,
     ] as const,
     queryFn: () =>
       apiFetch<QuoteResponse>(`/api/public/businesses/${encodeURIComponent(slug)}/pricing/quote`, {
@@ -160,6 +163,7 @@ export function publicQuoteQueryOptions(
             hallId,
             startsAt: quoteInterval.startsAt,
             endsAt: quoteInterval.endsAt,
+            promoCode,
           }),
         ),
       }),
@@ -169,21 +173,28 @@ export function publicQuoteQueryOptions(
 }
 
 /**
- * Hook that calculates the public quote for the selected slot and duration.
+ * Hook that calculates the public quote for the selected slot and duration, optionally with a promo code.
  *
  * @param slug - Public business slug.
  * @param hallId - Active hall id.
  * @param quoteInterval - UTC interval or `null` while no slot is selected.
+ * @param promoCode - Optional normalized promo code applied to the quote.
  * @returns TanStack Query result of `QuoteResponse`.
- * @remarks See {@link http://localhost:3002/docs/features/public-booking#frontend | Public booking frontend}.
+ * @remarks See {@link http://localhost:3002/docs/features/public-booking#frontend | Public booking frontend} and {@link http://localhost:3002/docs/features/promo-codes#frontend | Promo codes frontend}.
  */
 export function usePublicQuote(
   slug: string,
   hallId: string,
   quoteInterval: { readonly startsAt: string; readonly endsAt: string } | null,
+  promoCode?: string,
 ) {
   return useQuery({
-    ...publicQuoteQueryOptions(slug, hallId, quoteInterval ?? { startsAt: '', endsAt: '' }),
+    ...publicQuoteQueryOptions(
+      slug,
+      hallId,
+      quoteInterval ?? { startsAt: '', endsAt: '' },
+      promoCode,
+    ),
     enabled: hallId !== '' && quoteInterval !== null,
   });
 }

@@ -59,12 +59,19 @@ export function FieldDescription({
  *
  * @param props - UI SDK FieldError props.
  * @returns Styled error element.
- * @remarks See {@link http://localhost:3002/docs/contributing#tailwind-and-ui-sdk | Tailwind and UI SDK conventions}.
+ * @remarks `match` defaults to `true`, so a rendered custom (server or form) error is always shown; the UI SDK only
+ * shows `FieldError` when `match` is set or the field reports a native constraint violation. See
+ * {@link http://localhost:3002/docs/contributing#tailwind-and-ui-sdk | Tailwind and UI SDK conventions}.
  */
-export function FieldError({ className, ...errorProps }: ComponentProps<typeof UiFieldError>) {
+export function FieldError({
+  className,
+  match = true,
+  ...errorProps
+}: ComponentProps<typeof UiFieldError>) {
   return (
     <UiFieldError
       {...errorProps}
+      match={match}
       className={mergeClassName('text-sm text-destructive', className)}
     />
   );

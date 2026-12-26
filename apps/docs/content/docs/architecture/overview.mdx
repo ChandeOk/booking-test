@@ -24,7 +24,7 @@ flowchart TB
       Halls["halls — залы и расписание (этап 4)"]
       Pricing["pricing — тарифы и расчёт стоимости (этап 5)"]
       Bookings["bookings — брони, доступность, календарь (этап 6)"]
-      Promos["promos — промокоды и скидки (этап 8)"]
+      Promos["promo-codes — промокоды и скидки (этап 8)"]
       Integrations["integrations — webhooks, входящий API, outbox-воркер (этап 9)"]
     end
     Repos["Репозитории на Drizzle (tenant-scope по business_id)"]
@@ -83,7 +83,7 @@ HTTP → middleware → guards → StandardSchemaValidationPipe → controller �
 | `halls` | залы и недельное расписание | 4 | `halls`, `hall_schedules` |
 | `pricing` | тарифные правила, котировка стоимости | 5 | `pricing_rules` |
 | `bookings` | брони, перенос, отмена, доступность, аудит | 6 | `bookings`, `booking_events` |
-| `promos` | промокоды, скидки, списания | 8 | `promo_codes`, `promo_redemptions` |
+| `promo-codes` | промокоды, скидки, списания, лимиты | 8 | `promo_codes`, `promo_redemptions` |
 | `integrations` | webhook-endpoints, outbox и доставка, входящий API, API-ключи, идемпотентность | 9 | `webhook_endpoints`, `webhook_deliveries`, `api_keys`, `idempotency_keys` |
 
 Правила границ:

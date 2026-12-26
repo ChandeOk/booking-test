@@ -5,6 +5,7 @@ import {
   type CreateAdminBookingInput,
   cancelBookingSchema,
   createAdminBookingSchema,
+  type QuoteResponse,
   type RescheduleBookingInput,
   rescheduleBookingSchema,
 } from '@booking/contracts';
@@ -219,6 +220,65 @@ export function useRescheduleBooking(businessId: string) {
         void invalidateBookingQueries(queryClient, businessId);
       }
     },
+  });
+}
+
+/**
+ * Query key of the reschedule preview quote of a booking.
+ *
+ * @param businessId - Business id from the route.
+ * @param bookingId - Booking id being rescheduled.
+ * @param quoteInterval - New UTC interval `{ startsAt, endsAt }`.
+ * @returns Key `['businesses', 'detail', businessId, 'bookings', bookingId, 'reschedule-quote', startsAt, endsAt]`.
+ * @remarks See {@link http://localhost:3002/docs/features/promo-codes#reschedule | Promo code reschedule policy}.
+ */
+export function rescheduleQuoteQueryKey(
+  businessId: string,
+  bookingId: string,
+  quoteInterval: { readonly startsAt: string; readonly endsAt: string },
+) {
+  return [
+    ...bookingsQueryPrefix(businessId),
+    bookingId,
+    'reschedule-quote',
+    quoteInterval.startsAt,
+    quoteInterval.endsAt,
+  ] as const;
+}
+
+/**
+ * Hook that previews the price of a reschedule with the booking's locked promo code recalculated.
+ *
+ * @param businessId - Business id from the route.
+ * @param bookingId - Booking id being rescheduled.
+ * @param quoteInterval - New UTC interval or `null` while the dialog inputs are incomplete.
+ * @returns TanStack Query result of `QuoteResponse` calling `POST /api/businesses/:businessId/bookings/:bookingId/quote`.
+ * @remarks The locked promo code is recalculated without re-checking expiry, limit, activity or minimum amount, matching what `PATCH /bookings/:bookingId` will store. See {@link http://localhost:3002/docs/features/promo-codes#reschedule | Promo code reschedule policy}.
+ */
+export function useRescheduleQuote(
+  businessId: string,
+  bookingId: string,
+  quoteInterval: { readonly startsAt: string; readonly endsAt: string } | null,
+) {
+  return useQuery({
+    queryKey: rescheduleQuoteQueryKey(
+      businessId,
+      bookingId,
+      quoteInterval ?? { startsAt: '', endsAt: '' },
+    ),
+    queryFn: () =>
+      apiFetch<QuoteResponse>(`/api/businesses/${businessId}/bookings/${bookingId}/quote`, {
+        method: 'POST',
+        body: JSON.stringify(
+          rescheduleBookingSchema.parse({
+            startsAt: quoteInterval?.startsAt ?? '',
+            endsAt: quoteInterval?.endsAt ?? '',
+          }),
+        ),
+      }),
+    enabled: quoteInterval !== null,
+    retry: false,
+    staleTime: 15_000,
   });
 }
 

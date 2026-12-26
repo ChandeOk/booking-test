@@ -67,7 +67,9 @@ function BusinessLayout() {
           Залы и расписание
         </ShellNavLink>
         <ShellNavStub label="Тарифы" hint="в зале" />
-        <ShellNavStub label="Промокоды" hint="этап 8" />
+        <ShellNavLink to="/admin/$businessId/promo-codes" params={{ businessId }}>
+          Промокоды
+        </ShellNavLink>
         <ShellNavStub label="Интеграции" hint="этап 9" />
         <ShellNavLink to="/admin/$businessId/settings" params={{ businessId }}>
           Настройки

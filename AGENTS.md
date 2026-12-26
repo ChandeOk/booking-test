@@ -120,22 +120,23 @@
  */
 ```
 
-| Модуль / файл                                                            | Страница документации                                                                              |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
-| `apps/api/src/config/env.ts`                                             | `/docs/getting-started#environment`                                                                |
-| `apps/api/src/health/*`, `packages/contracts/src/health.ts`              | `/docs/getting-started#health-check`                                                               |
-| `apps/api/src/database/*`, `apps/api/src/database/schema/*`              | `/docs/getting-started#database`, `/docs/architecture/domain-model`, `/docs/adr/002-time-handling` |
-| `apps/api/src/database/seed.ts`                                          | `/docs/getting-started#demo-data`                                                                  |
-| `apps/api/src/common/errors/*`                                           | `/docs/api-reference#errors`                                                                       |
-| `apps/api/src/common/validation/*`                                       | `/docs/api-reference#validation`                                                                   |
-| `apps/api/src/common/http/*`                                             | `/docs/api-reference#request-id`                                                                   |
-| `apps/api/src/common/openapi/*`                                          | `/docs/api-reference#openapi`                                                                      |
-| `apps/api/src/common/tenant/*`, `apps/api/src/modules/businesses/*`      | `/docs/architecture/multi-tenancy#tenant-scope`                                                    |
-| `apps/api/src/common/time/*`                                             | `/docs/adr/002-time-handling`                                                                      |
-| `packages/contracts/src/*`                                               | `/docs/api-reference#contracts`, `/docs/architecture/domain-model`                                 |
-| `apps/mock-external/**`                                                  | `/docs/getting-started#mock-external`                                                              |
-| `apps/web/src/components/ui/**`                                          | `/docs/contributing#tailwind-and-ui-sdk`                                                           |
-| `apps/web/src/lib/*`, `apps/web/src/router.tsx`, `apps/web/src/routes/*` | `/docs/contributing#frontend-conventions`                                                          |
+| Модуль / файл                                                            | Страница документации                                                                                                                                        |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `apps/api/src/config/env.ts`                                             | `/docs/getting-started#environment`                                                                                                                          |
+| `apps/api/src/health/*`, `packages/contracts/src/health.ts`              | `/docs/getting-started#health-check`                                                                                                                         |
+| `apps/api/src/database/*`, `apps/api/src/database/schema/*`              | `/docs/getting-started#database`, `/docs/architecture/domain-model`, `/docs/adr/002-time-handling`                                                           |
+| `apps/api/src/database/seed.ts`                                          | `/docs/getting-started#demo-data`                                                                                                                            |
+| `apps/api/src/common/errors/*`                                           | `/docs/api-reference#errors`                                                                                                                                 |
+| `apps/api/src/common/validation/*`                                       | `/docs/api-reference#validation`                                                                                                                             |
+| `apps/api/src/common/http/*`                                             | `/docs/api-reference#request-id`                                                                                                                             |
+| `apps/api/src/common/openapi/*`                                          | `/docs/api-reference#openapi`                                                                                                                                |
+| `apps/api/src/common/tenant/*`, `apps/api/src/modules/businesses/*`      | `/docs/architecture/multi-tenancy#tenant-scope`                                                                                                              |
+| `apps/api/src/common/time/*`                                             | `/docs/adr/002-time-handling`                                                                                                                                |
+| `packages/contracts/src/*`                                               | `/docs/api-reference#contracts`, `/docs/architecture/domain-model`                                                                                           |
+| `apps/api/src/modules/promo-codes/*`, `packages/contracts/src/promo.ts`  | `/docs/features/promo-codes` (`#model`, `#discount-types`, `#eligibility`, `#booking`, `#limits`, `#reschedule`, `#release`, `#api`, `#errors`, `#frontend`) |
+| `apps/mock-external/**`                                                  | `/docs/getting-started#mock-external`                                                                                                                        |
+| `apps/web/src/components/ui/**`                                          | `/docs/contributing#tailwind-and-ui-sdk`                                                                                                                     |
+| `apps/web/src/lib/*`, `apps/web/src/router.tsx`, `apps/web/src/routes/*` | `/docs/contributing#frontend-conventions`                                                                                                                    |
 
 Полная версия правил и примеров — страница `contributing`:
 http://localhost:3002/docs/contributing (исходник — `apps/docs/content/docs/contributing.mdx`).

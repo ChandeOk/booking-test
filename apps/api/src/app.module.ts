@@ -6,6 +6,7 @@ import { BookingsModule } from './modules/bookings/bookings.module';
 import { BusinessesModule } from './modules/businesses/businesses.module';
 import { HallsModule } from './modules/halls/halls.module';
 import { PricingModule } from './modules/pricing/pricing.module';
+import { PromoCodesModule } from './modules/promo-codes/promo-codes.module';
 
 /**
  * Root module of the booking API. Feature modules are added stage by stage.
@@ -19,6 +20,7 @@ import { PricingModule } from './modules/pricing/pricing.module';
     AuthModule,
     BusinessesModule,
     HallsModule,
+    PromoCodesModule,
     PricingModule,
     BookingsModule,
   ],

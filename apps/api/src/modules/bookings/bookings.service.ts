@@ -9,6 +9,7 @@ import {
   type CreatePublicBookingInput,
   type MyBookingsQuery,
   type PublicBusiness,
+  type QuoteResponse,
   type RescheduleBookingInput,
   uuidSchema,
 } from '@booking/contracts';
@@ -22,6 +23,7 @@ import { HallsRepository } from '../halls/halls.repository';
 import { HallsService, mapScheduleRows } from '../halls/halls.service';
 import { PricingService } from '../pricing/pricing.service';
 import { PricingRulesRepository } from '../pricing/pricing-rules.repository';
+import { type AppliedPromoCode, PromoCodesService } from '../promo-codes/promo-codes.service';
 import { BookingsRepository, type ClientBookingJoinedRow } from './bookings.repository';
 import { type BusyInterval, calculateAvailableSlots } from './domain/availability';
 import {
@@ -80,6 +82,20 @@ export function mapClientBookingRow(joinedRow: ClientBookingJoinedRow): ClientBo
   };
 }
 
+function buildPromoRedemption(
+  appliedPromoCode: AppliedPromoCode | null,
+  clientUserId: string | null,
+): { promoCodeId: string; discountAmount: number; clientUserId: string | null } | undefined {
+  if (appliedPromoCode === null) {
+    return undefined;
+  }
+  return {
+    promoCodeId: appliedPromoCode.promoCodeRow.id,
+    discountAmount: appliedPromoCode.discountAmount,
+    clientUserId,
+  };
+}
+
 /**
  * Admin, public and client booking use cases: calendar list, creation, reschedule, cancellation,
  * availability, public business profile and the client account.
@@ -88,9 +104,12 @@ export function mapClientBookingRow(joinedRow: ClientBookingJoinedRow): ClientBo
  * `quoteForPublic` for public bookings); overlaps are checked against confirmed bookings of the same hall
  * before saving and are backed by the database exclusion constraint `bookings_hall_no_overlap`. Every
  * mutation writes a `booking_events` row in the same transaction (`actorType: 'admin'` or `'client'`).
- * `promoCode` is ignored until stage 8 (`discountAmount = 0`). Admin-created bookings are linked to an existing
- * user when `clientPhone` matches a registered phone. See
+ * `promoCode` is resolved into `promoCodeId`, `discountAmount` and `totalAmount`; a `promo_redemptions` row and the
+ * atomic `used_count` increment are written in the booking transaction, reschedule recalculates the discount with the
+ * same code and cancellation releases the redemption and the usage limit. Admin-created bookings are linked to an
+ * existing user when `clientPhone` matches a registered phone. See
  * {@link http://localhost:3002/docs/features/booking-rules | Booking rules},
+ * {@link http://localhost:3002/docs/features/promo-codes | Promo codes},
  * {@link http://localhost:3002/docs/features/public-booking | Public booking} and
  * {@link http://localhost:3002/docs/features/client-account | Client account}.
  */
@@ -104,6 +123,7 @@ export class BookingsService {
     private readonly businessesRepository: BusinessesRepository,
     private readonly pricingRulesRepository: PricingRulesRepository,
     private readonly usersRepository: UsersRepository,
+    private readonly promoCodesService: PromoCodesService,
   ) {}
 
   /**
@@ -139,8 +159,8 @@ export class BookingsService {
    * @param tenantScope - Tenant scope resolved by `BusinessMemberGuard`.
    * @param bookingInput - Validated `createAdminBookingSchema` body.
    * @returns Created booking entity (`status: 'confirmed'`, `source: 'admin'`); `clientUserId` is filled when a user with `clientPhone` exists.
-   * @throws {DomainError} `HALL_NOT_FOUND`, `INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`, `BOOKING_SLOT_TAKEN` (409) or `VALIDATION_FAILED` from the pricing quote.
-   * @remarks `clientPhone` is the normalized `+7XXXXXXXXXX` phone; if a user with this phone exists, the booking is linked to them and appears in their client account. `promoCode` is ignored until stage 8. The booking and a `created` audit event are written in one transaction. See {@link http://localhost:3002/docs/features/booking-rules#create | Create booking}.
+   * @throws {DomainError} `HALL_NOT_FOUND`, `INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`, `BOOKING_SLOT_TAKEN` (409), promo code errors `PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`, `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT` (422) or `VALIDATION_FAILED` from the pricing quote.
+   * @remarks `clientPhone` is the normalized `+7XXXXXXXXXX` phone; if a user with this phone exists, the booking is linked to them and appears in their client account. When `promoCode` is present, the discount is calculated from the quote base amount and a `promo_redemptions` row is inserted with the atomic `used_count` increment in the booking transaction. The booking and a `created` audit event are written in one transaction. See {@link http://localhost:3002/docs/features/booking-rules#create | Create booking} and {@link http://localhost:3002/docs/features/promo-codes#booking | Promo codes in bookings}.
    */
   async createBooking(
     tenantScope: TenantScope,
@@ -150,6 +170,7 @@ export class BookingsService {
       hallId: bookingInput.hallId,
       startsAt: bookingInput.startsAt,
       endsAt: bookingInput.endsAt,
+      promoCode: bookingInput.promoCode,
     });
     const startsAt = new Date(bookingInput.startsAt);
     const endsAt = new Date(bookingInput.endsAt);
@@ -170,11 +191,21 @@ export class BookingsService {
     }
 
     const existingClientUser = await this.usersRepository.findByPhone(bookingInput.clientPhone);
+    const clientUserId = existingClientUser?.id ?? null;
+    const appliedPromoCode = await this.resolvePromoCodeForBooking(
+      tenantScope.businessId,
+      bookingInput.promoCode,
+      quoteResponse.baseAmount,
+    );
+    const discountAmount = appliedPromoCode?.discountAmount ?? 0;
+    const totalAmount = quoteResponse.baseAmount - discountAmount;
+    const promoCodeId = appliedPromoCode?.promoCodeRow.id ?? null;
+
     const createdBooking = await this.bookingsRepository.createWithEvent(
       {
         businessId: tenantScope.businessId,
         hallId: bookingInput.hallId,
-        clientUserId: existingClientUser?.id ?? null,
+        clientUserId,
         clientName: bookingInput.clientName,
         clientPhone: bookingInput.clientPhone,
         createdByUserId: tenantScope.userId,
@@ -183,9 +214,9 @@ export class BookingsService {
         status: 'confirmed',
         source: 'admin',
         baseAmount: quoteResponse.baseAmount,
-        discountAmount: quoteResponse.discountAmount,
-        totalAmount: quoteResponse.totalAmount,
-        promoCodeId: null,
+        discountAmount,
+        totalAmount,
+        promoCodeId,
       },
       {
         type: 'created',
@@ -196,12 +227,15 @@ export class BookingsService {
           startsAt: bookingInput.startsAt,
           endsAt: bookingInput.endsAt,
           baseAmount: quoteResponse.baseAmount,
-          discountAmount: quoteResponse.discountAmount,
-          totalAmount: quoteResponse.totalAmount,
+          discountAmount,
+          totalAmount,
+          promoCodeId,
+          promoCode: appliedPromoCode?.promoCodeRow.code ?? null,
           source: 'admin',
-          clientUserId: existingClientUser?.id ?? null,
+          clientUserId,
         },
       },
+      buildPromoRedemption(appliedPromoCode, clientUserId),
     );
     return mapBookingRow(createdBooking);
   }
@@ -214,7 +248,7 @@ export class BookingsService {
    * @param rescheduleInput - Validated `rescheduleBookingSchema` body `{ startsAt, endsAt }`.
    * @returns Updated booking entity with incremented `version`.
    * @throws {DomainError} `BOOKING_NOT_FOUND`, `INVALID_STATUS_TRANSITION` (409) for non-confirmed bookings, `BOOKING_SLOT_TAKEN` (409), `HALL_NOT_FOUND`, `INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`.
-   * @remarks The booking may overlap its own previous slot (`excludeBookingId`); conflicts with other confirmed bookings of the hall are rejected. An `updated` audit event with previous and new intervals is written in the same transaction. See {@link http://localhost:3002/docs/features/booking-rules#reschedule | Reschedule}.
+   * @remarks The booking may overlap its own previous slot (`excludeBookingId`); conflicts with other confirmed bookings of the hall are rejected. A promo code attached to the booking is kept and its discount is recalculated from the new base without re-checking expiry, limit, activity or minimum amount; the redemption `discount_amount` is updated in the same transaction. An `updated` audit event with previous and new intervals is written in the same transaction. See {@link http://localhost:3002/docs/features/booking-rules#reschedule | Reschedule} and {@link http://localhost:3002/docs/features/promo-codes#reschedule | Promo code reschedule policy}.
    */
   async rescheduleBooking(
     tenantScope: TenantScope,
@@ -224,10 +258,15 @@ export class BookingsService {
     const existingBooking = await this.findBookingRow(tenantScope, bookingId);
     assertBookingIsConfirmed(existingBooking.status, 'rescheduled');
 
-    const quoteResponse = await this.pricingService.quoteForAdmin(tenantScope, {
+    const promoCodeRow = await this.promoCodesService.findLockedPromoCodeRow(
+      tenantScope.businessId,
+      existingBooking.promoCodeId,
+    );
+    const quoteResponse = await this.pricingService.quoteForReschedule(tenantScope, {
       hallId: existingBooking.hallId,
       startsAt: rescheduleInput.startsAt,
       endsAt: rescheduleInput.endsAt,
+      promoCodeRow,
     });
     const startsAt = new Date(rescheduleInput.startsAt);
     const endsAt = new Date(rescheduleInput.endsAt);
@@ -271,6 +310,8 @@ export class BookingsService {
           previousTotalAmount: existingBooking.totalAmount,
           totalAmount: quoteResponse.totalAmount,
           baseAmount: quoteResponse.baseAmount,
+          discountAmount: quoteResponse.discountAmount,
+          promoCodeId: existingBooking.promoCodeId,
         },
       },
     );
@@ -281,6 +322,36 @@ export class BookingsService {
       );
     }
     return mapBookingRow(updatedBooking);
+  }
+
+  /**
+   * Calculates a preview quote of a reschedule: the new interval price with the booking's promo code recalculated
+   * without re-checking promo code eligibility.
+   *
+   * @param tenantScope - Tenant scope resolved by `BusinessMemberGuard`.
+   * @param bookingId - Booking id from the route.
+   * @param rescheduleInput - Validated `rescheduleBookingSchema` body `{ startsAt, endsAt }`.
+   * @returns `baseAmount`, recalculated `discountAmount`, `totalAmount`, `totalMinutes` and per-segment breakdown for the new interval.
+   * @throws {DomainError} `BOOKING_NOT_FOUND`, `INVALID_STATUS_TRANSITION` (409) for non-confirmed bookings, quote validation errors (`HALL_NOT_FOUND`, `INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`).
+   * @remarks Used by the admin reschedule dialog (`POST /api/businesses/:businessId/bookings/:bookingId/quote`); the response matches what `rescheduleBooking` will store. See {@link http://localhost:3002/docs/features/promo-codes#reschedule | Promo code reschedule policy}.
+   */
+  async quoteRescheduleBooking(
+    tenantScope: TenantScope,
+    bookingId: string,
+    rescheduleInput: RescheduleBookingInput,
+  ): Promise<QuoteResponse> {
+    const existingBooking = await this.findBookingRow(tenantScope, bookingId);
+    assertBookingIsConfirmed(existingBooking.status, 'rescheduled');
+    const promoCodeRow = await this.promoCodesService.findLockedPromoCodeRow(
+      tenantScope.businessId,
+      existingBooking.promoCodeId,
+    );
+    return this.pricingService.quoteForReschedule(tenantScope, {
+      hallId: existingBooking.hallId,
+      startsAt: rescheduleInput.startsAt,
+      endsAt: rescheduleInput.endsAt,
+      promoCodeRow,
+    });
   }
 
   /**
@@ -315,6 +386,7 @@ export class BookingsService {
           previousStatus: existingBooking.status,
           status: 'cancelled',
           cancelledAt: cancelledAt.toISOString(),
+          promoCodeId: existingBooking.promoCodeId,
         },
       },
     );
@@ -408,10 +480,10 @@ export class BookingsService {
    *
    * @param actor - Authenticated client (`request.actor`); the client phone is taken from the session.
    * @param slug - Public business slug.
-   * @param bookingInput - Validated `createPublicBookingSchema` body (`hallId`, `startsAt`, `endsAt`, `clientName`, optional ignored `promoCode`).
+   * @param bookingInput - Validated `createPublicBookingSchema` body (`hallId`, `startsAt`, `endsAt`, `clientName`, optional `promoCode`).
    * @returns Created booking entity (`status: 'confirmed'`, `source: 'public'`, `clientUserId: actor.userId`, `createdByUserId: null`).
-   * @throws {DomainError} `BUSINESS_NOT_FOUND` for an unknown slug, `HALL_NOT_FOUND` for an inactive/foreign hall, `INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`, `BOOKING_SLOT_TAKEN` (409).
-   * @remarks The price is calculated on the server by the public quote; a conflict is backed by the exclusion constraint. A `created` audit event with `actorType: 'client'` is written in the same transaction. See {@link http://localhost:3002/docs/features/public-booking#flow | Public booking flow}.
+   * @throws {DomainError} `BUSINESS_NOT_FOUND` for an unknown slug, `HALL_NOT_FOUND` for an inactive/foreign hall, `INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`, `BOOKING_SLOT_TAKEN` (409), promo code errors `PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`, `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT` (422).
+   * @remarks The price is calculated on the server by the public quote; a promo code is redeemed atomically with the booking (redemption row and `used_count` increment) and a conflict is backed by the exclusion constraint. A `created` audit event with `actorType: 'client'` is written in the same transaction. See {@link http://localhost:3002/docs/features/public-booking#flow | Public booking flow} and {@link http://localhost:3002/docs/features/promo-codes#booking | Promo codes in bookings}.
    */
   async createPublicBooking(
     actor: RequestActor,
@@ -428,6 +500,7 @@ export class BookingsService {
       hallId: hallRow.id,
       startsAt: bookingInput.startsAt,
       endsAt: bookingInput.endsAt,
+      promoCode: bookingInput.promoCode,
     });
     const startsAt = new Date(bookingInput.startsAt);
     const endsAt = new Date(bookingInput.endsAt);
@@ -447,6 +520,15 @@ export class BookingsService {
       });
     }
 
+    const appliedPromoCode = await this.resolvePromoCodeForBooking(
+      businessRow.id,
+      bookingInput.promoCode,
+      quoteResponse.baseAmount,
+    );
+    const discountAmount = appliedPromoCode?.discountAmount ?? 0;
+    const totalAmount = quoteResponse.baseAmount - discountAmount;
+    const promoCodeId = appliedPromoCode?.promoCodeRow.id ?? null;
+
     const createdBooking = await this.bookingsRepository.createWithEvent(
       {
         businessId: businessRow.id,
@@ -460,9 +542,9 @@ export class BookingsService {
         status: 'confirmed',
         source: 'public',
         baseAmount: quoteResponse.baseAmount,
-        discountAmount: quoteResponse.discountAmount,
-        totalAmount: quoteResponse.totalAmount,
-        promoCodeId: null,
+        discountAmount,
+        totalAmount,
+        promoCodeId,
       },
       {
         type: 'created',
@@ -473,11 +555,14 @@ export class BookingsService {
           startsAt: bookingInput.startsAt,
           endsAt: bookingInput.endsAt,
           baseAmount: quoteResponse.baseAmount,
-          discountAmount: quoteResponse.discountAmount,
-          totalAmount: quoteResponse.totalAmount,
+          discountAmount,
+          totalAmount,
+          promoCodeId,
+          promoCode: appliedPromoCode?.promoCodeRow.code ?? null,
           source: 'public',
         },
       },
+      buildPromoRedemption(appliedPromoCode, actor.userId),
     );
     return mapBookingRow(createdBooking);
   }
@@ -579,6 +664,7 @@ export class BookingsService {
           status: 'cancelled',
           cancelledAt: cancelledAt.toISOString(),
           cancelledBy: 'client',
+          promoCodeId: ownedBooking.promoCodeId,
         },
       },
     );
@@ -681,6 +767,17 @@ export class BookingsService {
       throw new DomainError('BUSINESS_NOT_FOUND', 'Business not found');
     }
     return businessRow;
+  }
+
+  private async resolvePromoCodeForBooking(
+    businessId: string,
+    promoCode: string | undefined,
+    baseAmount: number,
+  ): Promise<AppliedPromoCode | null> {
+    if (promoCode === undefined) {
+      return null;
+    }
+    return this.promoCodesService.resolvePromoCode({ businessId, promoCode, baseAmount });
   }
 
   private async findBookingRow(tenantScope: TenantScope, bookingId: string): Promise<BookingRow> {

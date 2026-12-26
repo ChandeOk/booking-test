@@ -528,3 +528,96 @@ repo-скоупинг (реальные guard'ы — в этапе 3); `z.object
 | `biome check`: вложенный тернарник в блоке стоимости публичной страницы, `let` без типа, `role="group"` на `div` | запрет `noNestedTernary`, `noImplicitAnyLet`, `useSemanticElements`                                    | блок стоимости вынесен в `quoteSummaryContent` с `if/else`, добавлены аннотации `ReactNode`, группа слотов переведена на `fieldset` + `legend.sr-only` |
 | Повторный импорт `createDefaultHallSchedule` в `contracts.spec.ts`                                               | добавлен при расширении тестов контрактов                                                              | дубликат удалён                                                                                                                                        |
 | Проверка UI в CDP не находила «Онлайн-бронирование» и вариант «2 часа»                                           | `innerText` возвращает текст в верхнем регистре при CSS `uppercase`; подпись длительности в UI — «2 ч» | исправлены селекторы тестового сценария                                                                                                                |
+
+### Этап 8 «Промокоды и скидки (3.6 — выбранная опция)» — завершён 26.12.2026
+
+Согласованные с пользователем решения (запись №14 в `REVS.md`):
+
+- `DELETE /api/businesses/:businessId/promo-codes/:promoCodeId` — мягкая деактивация
+  (`is_active = false`, идемпотентно): строка, история `promo_redemptions` и `bookings.promo_code_id`
+  сохраняются; код возвращается через `PATCH { isActive: true }`;
+- промокодами управляют и `owner`, и `admin`;
+- quote (админский и публичный) с неприменимым кодом возвращает `422` конкретным `PROMO_CODE_*`
+  (`PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`, `PROMO_CODE_LIMIT_REACHED`,
+  `PROMO_CODE_MIN_AMOUNT`);
+- дубликат кода в бизнесе → новый код ошибки `PROMO_CODE_TAKEN` (`409 Conflict`);
+- перенос брони с промокодом: база и скидка пересчитываются тем же кодом (`percent` — half-up от
+  новой базы, `fixed` — `min(value, база)`) без перепроверки срока, лимита, активности и
+  `minBookingAmount`; `promo_redemptions.discount_amount` обновляется;
+- в диалоге переноса код закреплён и показывается только для чтения; для превью добавлен
+  `POST /api/businesses/:businessId/bookings/:bookingId/quote`.
+
+Что делегировано ИИ:
+
+- контракты и ошибки: `PROMO_CODE_TAKEN` в `ERROR_CODES` и `HTTP_STATUS_BY_ERROR_CODE` (409);
+- API: новый модуль `apps/api/src/modules/promo-codes/` — доменные функции `normalizePromoCode`,
+  `calculatePromoDiscountAmount` (percent half-up через `roundHalfUpDivide`, fixed `min(value, base)`),
+  `findPromoCodeRejection` (порядок: активность → начало срока `PROMO_CODE_INACTIVE not_started` →
+  окончание `PROMO_CODE_EXPIRED` → лимит → минимальная сумма), `findPromoCodeDefinitionIssue`;
+  `PromoCodesRepository`; `PromoCodesService` (CRUD, `resolvePromoCode`, `findLockedPromoCodeRow`);
+  `PromoCodesController`; `PromoCodesModule`; `PricingService` — `promoCode` в
+  `quoteForAdmin`/`quoteForPublic`, новый `quoteForReschedule`; `BookingsService` — применение кода
+  при создании (админ и публично), пересчёт при переносе, `quoteRescheduleBooking`;
+  `BookingsController` — `POST bookings/:bookingId/quote`; `BookingsRepository.createWithEvent` —
+  атомарное списание лимита (`UPDATE ... WHERE max_uses IS NULL OR used_count < max_uses RETURNING`)
+  и запись `promo_redemptions` в транзакции брони; `rescheduleWithEvent` — обновление
+  `discount_amount`; `cancelWithEvent` — `released_at` и `used_count = greatest(used_count − 1, 0)`;
+  проводка модулей (`AppModule`, `PricingModule`, `BookingsModule`);
+- тесты: `promo-codes/domain/promo.spec.ts` (13), `promo-codes/promo-codes.controller.spec.ts` (5),
+  расширения `pricing.controller.spec.ts` (+2), `bookings.controller.spec.ts` (+3),
+  `public-me-bookings.controller.spec.ts` (+2), `error-codes.spec.ts`; итого 198 API + 34 contracts +
+  3 mock = 235;
+- web: `features/promo-codes/` (`queries.ts`, `promo-error-messages.ts`, `promo-format.ts`,
+  `use-applied-promo-code.ts`, `promo-code-field.tsx`, `promo-code-form-dialog.tsx`,
+  `promo-codes-page.tsx`), маршрут `routes/admin/$businessId/promo-codes.tsx`, пункт навигации
+  «Промокоды»; `usePricingQuote`/`usePublicQuote` с `promoCode` в ключе и теле запроса;
+  `useRescheduleQuote`; поле промокода и блоки «База / Скидка / Итого» в `BookingFormDialog`
+  (создание и закреплённый код при переносе), `PublicBookingPage`, `PublicBookingCheckoutDialog`
+  (включая экран успеха), `PricingCalculator`; отображение скидки в `AdminCalendarPage`
+  (блок и поповер) и `ClientBookingsPage`; футер «Этап 8 из 11»; обёртка `FieldError` в
+  `components/ui/field.tsx` по умолчанию передаёт `match={true}`, чтобы серверные и локальные
+  ошибки полей отображались;
+- документация: полная страница `features/promo-codes` (`#model`, `#discount-types`,
+  `#eligibility`, `#booking`, `#limits`, `#reschedule`, `#release`, `#api`, `#errors`, `#examples`,
+  `#frontend`, `#tests`); обновления `api-reference` (`#promo-codes`, таблица ошибок, quote и
+  bookings), `features/pricing`, `features/booking-rules`, `features/public-booking`,
+  `features/client-account`, `features/admin-calendar`, `features/index`, `index`,
+  `contributing`, `architecture/overview`, `AGENTS.md`, `ROADMAP.md`.
+
+Что проверялось:
+
+- `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` — зелёные;
+- Docker Compose (пересобраны `api` и `web`): curl-сценарий — список `DEMO10`, создание `NEW15`
+  (`maxUses: 2`, `minBookingAmount: 150000`) с нормализацией, дубликат → `409 PROMO_CODE_TAKEN`,
+  `percent: 101` → `400 VALIDATION_FAILED`, merged `PATCH` → `422 PROMO_CODE_INVALID`, мягкая
+  деактивация `TEMP10` → `204` и `422 PROMO_CODE_INACTIVE` в quote; quote `DEMO10`
+  `150000/15000/135000`, `MIN2500` 1 ч → `422 PROMO_CODE_MIN_AMOUNT` и 2 ч → `300000/30000/270000`,
+  неизвестный код → `422 PROMO_CODE_NOT_FOUND`; админская бронь с `DEMO10` (`used_count` 1,
+  `promo_redemptions` 15000); публичная бронь с `NEW15` (`22500/127500`, `client_user_id`
+  заполнен), исчерпание лимита → `422 PROMO_CODE_LIMIT_REACHED`, клиентская отмена →
+  `used_count` 1 и `released_at`, повторное использование кода → снова 2; предпросмотр переноса
+  `POST …/quote` и `PATCH` → `300000/30000/270000`, `discount_amount` в списании 30000;
+  просроченный через `PATCH` `DEMO10` пересчитывается при переносе (`150000/15000/135000`), а для
+  новой котировки → `422 PROMO_CODE_EXPIRED`; payload событий `created`/`updated` с промокодом;
+  seed-состояние восстановлено (`DEMO10` 0/100, 0 броней);
+- headless Chrome (CDP): страница `/admin/$businessId/promo-codes` — карточка `DEMO10`, создание
+  `CHROME15` (ввод в верхнем регистре, `0 / 1`), ошибка короткого кода, `409` дубликата, изменение
+  на `20 %`, деактивация и повторная активация; календарь — создание брони с `demo10` («Базовая
+  стоимость 1 500 ₽ / Скидка по промокоду DEMO10 −150 ₽ / Итого 1 350 ₽»), блок `−150 ₽`, поповер
+  «База / Скидка / Итого», диалог переноса с закреплённым `DEMO10` (read-only) и пересчитанным
+  превью; публичная страница — применение `demo10` (`1 350 ₽`, строки «База» и «Скидка по промокоду
+  DEMO10»), отказ `NOPE` («Промокод не найден», цена снова `1 500 ₽`), подтверждение с разбивкой
+  суммы, экран успеха со строкой скидки, карточка в `/account/bookings` («База 1 500 ₽ · скидка
+  −150 ₽»); калькулятор стоимости зала с промокодом; в собранной документации найдены все якоря
+  `promo-codes`.
+
+Проблемы, найденные и исправленные в ходе работы:
+
+| Проблема                                                                                                 | Причина                                                                                                                         | Исправление                                                                                                                             |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `PromoCodesModule` не стартовал в compose (`Nest can't resolve dependencies of the BusinessMemberGuard`) | контроллер использует `BusinessMemberGuard`, которому нужен `BusinessesRepository`, а модуль не импортировал `BusinessesModule` | добавлен `imports: [BusinessesModule]`; unit-тесты собирают testing-module вручную и этого не ловили — поймано проверкой compose        |
+| В `promo-codes.service.ts` при слиянии `PATCH` появились вложенные тернарники                            | запрет `style/noNestedTernary`                                                                                                  | вынесена функция `mergeNullablePromoDate`                                                                                               |
+| Неизвестный/чужой `promoCodeId` в админском CRUD отвечал не так, как ожидали тесты                       | `PROMO_CODE_NOT_FOUND` в общей таблице отображён на `422`, а не `404`                                                           | тесты и TSDoc приведены к единому маппингу (`422`, все `PROMO_CODE_*` кроме `PROMO_CODE_TAKEN` → 409), это зафиксировано в документации |
+| Валидационные ошибки полей не отображались в формах (`FieldError` без `match`)                           | UI SDK `FieldError` показывает текст только при `match` или нативной ошибке поля                                                | обёртка `FieldError` по умолчанию передаёт `match={true}` — заработали сообщения во всех формах, включая промокоды                      |
+| В CDP-сценарии не находилась скидка в диалоге переноса и не подтверждалась публичная бронь               | в `innerText` суммы разделены `\u00A0`; у авторизованного клиента без имени в профиле шаг подтверждения требует имя             | в проверке нормализованы пробелы; в сценарий добавлено заполнение имени клиента                                                         |
+| В compose-сценарии админские URL открывались по slug `demo-studio` и редиректили на `/admin`             | параметр маршрута `$businessId` — UUID бизнеса, а не slug                                                                       | в сценарии используется UUID бизнеса из `/api/auth/me`                                                                                  |

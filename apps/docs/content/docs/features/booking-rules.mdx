@@ -90,17 +90,24 @@ no_show`), `source` (`admin | public | external`), `base_amount`, `discount_amou
 clientName, clientPhone, promoCode? }`):
 
 1. `PricingService.quoteForAdmin` проверяет зал (в пределах тенанта), интервал, длительность, рабочие
-   часы, покрытие тарифами и считает `baseAmount`/`totalAmount` (округление half-up, см.
-   [тарифы](/docs/features/pricing#rounding)).
+   часы, покрытие тарифами и считает `baseAmount` (округление half-up, см.
+   [тарифы](/docs/features/pricing#rounding)). Если передан `promoCode`, он проверяется на
+   применимость ([промокоды](/docs/features/promo-codes#eligibility)), считается `discountAmount`
+   (`percent` half-up, `fixed` — `min(value, base)`) и `totalAmount = baseAmount − discountAmount`.
 2. Предпроверка пересечений по залу; конфликт → `409 BOOKING_SLOT_TAKEN`.
-3. `BookingsRepository.createWithEvent` в одной транзакции вставляет бронь (`status: 'confirmed'`,
-   `source: 'admin'`, `clientUserId: null`, `createdByUserId` — текущий администратор, `version: 1`,
-   `discountAmount: 0`, `promoCodeId: null`) и событие `created`.
+3. `BookingsRepository.createWithEvent` в одной транзакции: атомарно списывает лимит промокода
+   (`used_count + 1 ... where used_count < max_uses`, иначе `422 PROMO_CODE_LIMIT_REACHED`),
+   вставляет бронь (`status: 'confirmed'`, `source: 'admin'`, `createdByUserId` — текущий
+   администратор, `version: 1`, `promoCodeId`/`discountAmount`/`totalAmount`), запись
+   `promo_redemptions` (при промокоде) и событие `created`. `clientUserId` заполняется, если
+   пользователь с таким `clientPhone` существует ([личный кабинет](/docs/features/client-account#linking)).
 4. `clientPhone` в контракте — строгий `+7XXXXXXXXXX` (`phoneSchema`); UI нормализует ввод
    (`normalizePhoneInput`), API с неформатированным телефоном отвечает `400 VALIDATION_FAILED`.
    `clientName` обрезается схемой (1–120 символов).
-5. `promoCode` в схеме есть, но **игнорируется до этапа 8**: `discountAmount = 0`,
-   `promoCodeId = null`, `totalAmount = baseAmount`.
+5. Без `promoCode` бронь создаётся без скидки: `discountAmount = 0`, `promoCodeId = null`,
+   `totalAmount = baseAmount`. Повторное использование кода на другой брони ограничено лимитом
+   ([промокоды](/docs/features/promo-codes#limits)), а при нарушении exclusion-ограничения
+   транзакция откатывает и списание лимита.
 
 Ответ — `201 Created` с сущностью `bookingSchema`. Админ может создать бронь и для неактивного зала
 своего бизнеса (календарь показывает только активные залы, публичное бронирование —
@@ -114,13 +121,19 @@ endsAt }`):
 - бронь должна существовать в тенанте (`404 BOOKING_NOT_FOUND`) и быть `confirmed` (иначе
   `409 INVALID_STATUS_TRANSITION`); зал и клиент не меняются;
 - новый интервал проходит те же проверки длительности/рабочих часов/тарифов через
-  `quoteForAdmin`, цена пересчитывается и сохраняется (`baseAmount`, `discountAmount = 0`,
-  `totalAmount`);
+  `PricingService.quoteForReschedule`, цена пересчитывается и сохраняется (`baseAmount`,
+  `discountAmount`, `totalAmount`). Если за бронью закреплён промокод, скидка пересчитывается тем же
+  кодом (`percent` — от новой базы, `fixed` — `min(value, база)`) без повторной проверки срока,
+  лимита, активности и минимальной суммы, а `promo_redemptions.discount_amount` обновляется в той же
+  транзакции ([политика переноса](/docs/features/promo-codes#reschedule));
+- предпросмотр цены переноса — `POST /api/businesses/:businessId/bookings/:bookingId/quote` с телом
+  `{ startsAt, endsAt }`; возвращает тот же `quoteResponseSchema`, что сохранит `PATCH`;
 - пересечения проверяются без учёта самой брони (`excludeBookingId = booking.id`), поэтому сдвиг на
   30 минут поверх собственного прежнего слота допустим; пересечение с другой `confirmed`-бронью →
   `409 BOOKING_SLOT_TAKEN` (включая гонку через exclusion-ограничение);
 - `version` увеличивается на 1, `updatedAt` обновляется, в ту же транзакцию пишется событие
-  `updated` с прежним и новым интервалом и суммами; ответ `200 OK` с обновлённой бронью.
+  `updated` с прежним и новым интервалом, `baseAmount`, `discountAmount`, `totalAmount` и
+  `promoCodeId`; ответ `200 OK` с обновлённой бронью.
 
 ## Отмена [#cancel]
 
@@ -129,8 +142,11 @@ endsAt }`):
 
 - только для `confirmed`; иначе `404 BOOKING_NOT_FOUND` или `409 INVALID_STATUS_TRANSITION`
   (повторная отмена тоже `409`);
-- транзакционно выставляются `status = 'cancelled'`, `cancelledAt = now()`, `version + 1` и
-  пишется событие `cancelled` с `reason` (или `null`) и `cancelledAt`;
+- транзакционно выставляются `status = 'cancelled'`, `cancelledAt = now()`, `version + 1`,
+  освобождается `promo_redemptions.released_at` и уменьшается `used_count` промокода
+  (`greatest(used_count − 1, 0)`) — код снова доступен в пределах лимита
+  ([возврат лимита](/docs/features/promo-codes#release)), пишется событие `cancelled` с `reason`
+  (или `null`), `cancelledAt` и `promoCodeId`;
 - запись брони сохраняется в истории, но слот освобождается: `availability` и проверка пересечений
   учитывают только `confirmed`, поэтому время сразу доступно для новой брони;
 - ответ `200 OK` с отменённой бронью.
@@ -143,9 +159,9 @@ endsAt }`):
 
 | Событие | Когда | `payload` |
 | --- | --- | --- |
-| `created` | создание брони | `hallId`, `startsAt`, `endsAt`, `baseAmount`, `discountAmount`, `totalAmount`, `source` |
-| `updated` | перенос | `previousStartsAt`, `previousEndsAt`, `startsAt`, `endsAt`, `previousTotalAmount`, `totalAmount`, `baseAmount` |
-| `cancelled` | отмена | `reason` (или `null`), `previousStatus`, `status`, `cancelledAt` |
+| `created` | создание брони | `hallId`, `startsAt`, `endsAt`, `baseAmount`, `discountAmount`, `totalAmount`, `promoCodeId`, `promoCode`, `source`, `clientUserId` (у админской) |
+| `updated` | перенос | `previousStartsAt`, `previousEndsAt`, `startsAt`, `endsAt`, `previousTotalAmount`, `totalAmount`, `baseAmount`, `discountAmount`, `promoCodeId` |
+| `cancelled` | отмена | `reason` (или `null`), `previousStatus`, `status`, `cancelledAt`, `promoCodeId` (у клиентской — `cancelledBy: 'client'`) |
 
 ## Доступность слотов [#availability]
 
@@ -176,8 +192,9 @@ to`, `hallId` опционален) возвращает `availabilityResponseSc
 | --- | --- | --- | --- |
 | `GET /api/businesses/:businessId/bookings?from=&to=&hallId=` | `200` | участник | брони всех статусов, пересекающие `[from, to)` (включая «переходные»), сортировка по `startsAt`; `hallId` фильтрует зал (`404 HALL_NOT_FOUND` для чужого) |
 | `POST /api/businesses/:businessId/bookings` | `201` | участник | создать подтверждённую админскую бронь (`createAdminBookingSchema`), цена из расчётного модуля |
-| `PATCH /api/businesses/:businessId/bookings/:bookingId` | `200` | участник | перенести `confirmed`-бронь (`rescheduleBookingSchema`), пересчёт цены, `version + 1` |
-| `POST /api/businesses/:businessId/bookings/:bookingId/cancel` | `200` | участник | отменить `confirmed`-бронь (`cancelBookingSchema`), слот освобождается |
+| `PATCH /api/businesses/:businessId/bookings/:bookingId` | `200` | участник | перенести `confirmed`-бронь (`rescheduleBookingSchema`), пересчёт цены и скидки закреплённого промокода, `version + 1` |
+| `POST /api/businesses/:businessId/bookings/:bookingId/quote` | `200` | участник | предпросмотр переноса (`rescheduleBookingSchema` → `quoteResponseSchema`), совпадает с результатом `PATCH` |
+| `POST /api/businesses/:businessId/bookings/:bookingId/cancel` | `200` | участник | отменить `confirmed`-бронь (`cancelBookingSchema`), слот освобождается, лимит промокода возвращается |
 | `GET /api/businesses/:businessId/availability?from=&to=&hallId=` | `200` | участник | свободные интервалы по активным залам (`availabilityQuerySchema` → `availabilityResponseSchema`) |
 
 Правила меняют оба участника — `owner` и `admin` (`AuthGuard` + `BusinessMemberGuard`). Чужие
@@ -204,6 +221,7 @@ BOOKING_NOT_FOUND` (бронь не найдена в бизнесе или не
 | `BOOKING_DURATION_OUT_OF_RANGE` | 422 | длительность вне `30..1440` минут (`details`: `totalMinutes`, `minMinutes`, `maxMinutes`) |
 | `BOOKING_OUTSIDE_WORKING_HOURS` | 422 | интервал не входит в рабочие часы зала по расписанию (включая закрытый день) |
 | `PRICING_RULE_MISSING` | 422 | часть интервала не покрыта правилами тарифов |
+| `PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`, `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT` | 422 | `promoCode` не найден или неприменим к базовой сумме брони ([промокоды](/docs/features/promo-codes#errors)) |
 
 ## Тесты
 
@@ -211,10 +229,11 @@ BOOKING_NOT_FOUND` (бронь не найдена в бизнесе или не
 | --- | --- |
 | `apps/api/src/modules/bookings/domain/booking-rules.spec.ts` | валидатор интервала (30/60/1440 мин; ноль, отрицательная длина, перевёрнутый интервал, нецелые минуты, 29 и 1441 мин); пересечения — полное, частичное, вложенное, касание границ, другой зал, `cancelled`/`completed`/`no_show` не блокируют, исключение собственной брони при переносе и конфликт с чужой, освобождение слота после отмены; статусная модель — допустимые/недопустимые переходы и `INVALID_STATUS_TRANSITION`; `availableSlots` — пустой день, закрытый день, несколько броней, брони вплотную, обрезка по краям окна, слияние пересекающихся/выходящих за часы броней, полностью занятый день, склейка суток при `00:00–24:00`, невалидный и слишком длинный диапазон |
 | `apps/api/src/modules/bookings/bookings.repository.spec.ts` | маппинг нарушения `bookings_hall_no_overlap` (`23P01`) в `409 BOOKING_SLOT_TAKEN` при создании и переносе; прочие ошибки БД пробрасываются |
-| `apps/api/src/modules/bookings/bookings.controller.spec.ts` | HTTP-поток (`@nestjs/testing` + supertest, in-memory репозитории): 401 и изоляция тенантов, создание с ценой из quote и событием `created`, `promoCode` игнорируется, валидация длительности/рабочих часов/минут/покрытия, `409 BOOKING_SLOT_TAKEN` и касание границ, отмена и освобождение слота, перенос с пересчётом цены и допустимым перекрытием своего прежнего слота, конфликт с чужой бронью, `409 INVALID_STATUS_TRANSITION`, список броней с фильтром и «переходными» бронями, availability по расписанию и подтверждённым броням, активные/неактивные залы, закрытый день |
+| `apps/api/src/modules/bookings/bookings.controller.spec.ts` | HTTP-поток (`@nestjs/testing` + supertest, in-memory репозитории): 401 и изоляция тенантов, создание с ценой из quote и событием `created`, валидация длительности/рабочих часов/минут/покрытия, `409 BOOKING_SLOT_TAKEN` и касание границ, отмена и освобождение слота, перенос с пересчётом цены и допустимым перекрытием своего прежнего слота, конфликт с чужой бронью, `409 INVALID_STATUS_TRANSITION`, список броней с фильтром и «переходными» бронями, availability по расписанию и подтверждённым броням, активные/неактивные залы, закрытый день; промокоды — скидка, `promo_redemptions`, атомарный лимит и его возврат, ошибки применимости, перенос с пересчётом скидки без перепроверки и `POST …/quote` |
 | `apps/api/src/common/database/postgres-error.spec.ts` | `isUniqueViolation` и `isExclusionViolation` для ошибок в обёртке Drizzle |
 | `packages/contracts/src/contracts.spec.ts` | `bookingsListQuerySchema` (диапазон и опциональный `hallId`) |
 
-Ограничения прототипа: промокоды и скидки — этап 8 (`discountAmount = 0`); смена статуса на
-`completed`/`no_show` через API не выставляется (доменная модель готова); повторяющихся/серийных
-броней нет; публичное бронирование — [публичная страница](/docs/features/public-booking), личный кабинет — [кабинет клиента](/docs/features/client-account).
+Ограничения прототипа: смена статуса на `completed`/`no_show` через API не выставляется (доменная
+модель готова); повторяющихся/серийных броней нет; публичное бронирование —
+[публичная страница](/docs/features/public-booking), личный кабинет — [кабинет клиента](/docs/features/client-account),
+промокоды и скидки — [Промокоды и скидки](/docs/features/promo-codes).

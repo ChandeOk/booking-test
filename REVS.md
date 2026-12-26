@@ -388,3 +388,52 @@
   «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
   `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-7): public booking page and client account`
   (`572f94b`).
+
+### 14. Ответы на вопросы по этапу 8 и его реализация (26.12.2026, 11:04–11:32 UTC)
+
+- **Правка пользователя:** «Задай вопросы по след этапу и реализуй». Ответы на вопросы (все предложенные
+  варианты приняты):
+  - **`DELETE /api/businesses/:businessId/promo-codes/:promoCodeId` — мягкая деактивация**
+    (`is_active = false`): строка, история `promo_redemptions` и `promo_code_id` броней сохраняются;
+    код перестаёт применяться к новым броням и возвращается через `PATCH { isActive: true }`;
+  - **права:** управлять промокодами могут и `owner`, и `admin` (как залы, расписание и тарифы);
+  - **ошибки в quote:** админский и публичный quote с неприменимым кодом отвечает `422` конкретным
+    кодом `PROMO_CODE_*` (`PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`,
+    `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT`);
+  - **дубликат кода:** новый код ошибки `PROMO_CODE_TAKEN` (`409 Conflict`) по аналогии с
+    `HALL_NAME_TAKEN` / `BUSINESS_SLUG_TAKEN`;
+  - **перенос брони с промокодом:** пересчёт скидки тем же кодом (`percent` — half-up от новой
+    базы, `fixed` — `min(value, база)`) без перепроверки срока, лимита, активности и
+    `minBookingAmount`; `promo_redemptions.discount_amount` обновляется;
+  - **промокод при переносе в UI:** код закреплён и показывается в диалоге только для чтения,
+    скидка пересчитывается в превью.
+- **Что сделано:**
+  - контракты/ошибки: `PROMO_CODE_TAKEN` в `ERROR_CODES` (`409`);
+  - backend: модуль `promo-codes` (`domain/promo.ts`, `promo-codes.repository.ts`,
+    `promo-codes.service.ts`, `promo-codes.controller.ts`, `promo-codes.module.ts`), интеграция в
+    `PricingService` (`promoCode` в админском/публичном quote, `quoteForReschedule`),
+    `BookingsService` (скидка при создании, перенос с закреплённым кодом, `quoteRescheduleBooking`),
+    `BookingsController` (`POST /api/businesses/:businessId/bookings/:bookingId/quote`),
+    `BookingsRepository` (атомарное списание `used_count` + `promo_redemptions` в транзакции брони,
+    обновление `discount_amount` при переносе, `released_at` и `greatest(used_count − 1, 0)` при
+    отмене), новые поля в payload `booking_events`;
+  - frontend: `features/promo-codes/*` и маршрут `/admin/$businessId/promo-codes` с пунктом
+    навигации «Промокоды» (список, создание/редактирование, копирование кода, деактивация/активация),
+    `PromoCodeField` + `useAppliedPromoCode` в публичной странице, диалоге создания брони и
+    калькуляторе стоимости, `useRescheduleQuote` и read-only код в диалоге переноса, разбивка
+    «База / Скидка / Итого» в котировке, чекауте, экране успеха, поповере и блоке календаря,
+    `/account/bookings`; обёртка `FieldError` теперь показывает серверные ошибки (`match={true}`),
+    футер «Этап 8 из 11»;
+  - тесты: 13 domain + 5 HTTP CRUD промокодов, +2 quote, +3 админские брони, +2 публичные/клиентские
+    (итого 198 API + 34 contracts + 3 mock = 235);
+  - документация: полная `features/promo-codes`, обновления `api-reference`, `features/pricing`,
+    `features/booking-rules`, `features/public-booking`, `features/client-account`,
+    `features/admin-calendar`, `features/index`, `index`, `contributing`,
+    `architecture/overview`, `AGENTS.md`;
+  - проверки: lint/typecheck/test/build, Docker Compose (curl-сценарий CRUD, quote, создания,
+    лимита, отмены, переноса, просроченного кода, событий, SQL), headless Chrome + CDP (страница
+    промокодов, календарь, публичная страница, кабинет, калькулятор).
+- **Где отражено:** `ROADMAP.md` (этап 8 отмечен завершённым, добавлено уточнение этапа 8 в
+  «Принятые решения»), `packages/contracts`, `apps/api`, `apps/web`, `apps/docs`, `AGENTS.md`,
+  `TIME_LOG.md`, `AI_USAGE.md`, коммит `feat(stage-8): promo codes and discounts`
+  (`<stage-8-commit>`).

@@ -31,6 +31,12 @@ import { useSession } from '../auth/session';
 import { getBookingErrorMessage } from '../bookings/booking-error-messages';
 import { BOOKING_STATUS_LABELS, formatDurationLabel } from '../bookings/booking-format';
 import { getPricingErrorMessage } from '../pricing/pricing-error-messages';
+import { PromoCodeField } from '../promo-codes/promo-code-field';
+import {
+  getPromoCodeRejectionMessage,
+  isPromoCodeError,
+} from '../promo-codes/promo-error-messages';
+import { useAppliedPromoCode } from '../promo-codes/use-applied-promo-code';
 import { PublicBookingCheckoutDialog } from './public-booking-checkout-dialog';
 import { usePublicAvailability, usePublicBusiness, usePublicQuote } from './queries';
 
@@ -112,10 +118,12 @@ function formatHallWorkingHours(hall: PublicHallDetails): string {
  * @param props - Public business slug from the route.
  * @returns Mobile-first public booking page.
  * @remarks Free slots come from `GET /api/public/businesses/:slug/availability`, prices from
- * `POST /api/public/businesses/:slug/pricing/quote`, and booking creation from
- * `POST /api/public/businesses/:slug/bookings` (requires a session obtained inline via OTP `0000`).
- * Unknown slugs are handled by the route `notFoundComponent`. See
- * {@link http://localhost:3002/docs/features/public-booking#frontend | Public booking frontend}.
+ * `POST /api/public/businesses/:slug/pricing/quote` (with the applied `promoCode` when present), and booking creation
+ * from `POST /api/public/businesses/:slug/bookings` (requires a session obtained inline via OTP `0000`). An
+ * inapplicable promo code is dropped with an explanatory message and the base quote is shown again. Unknown slugs are
+ * handled by the route `notFoundComponent`. See
+ * {@link http://localhost:3002/docs/features/public-booking#frontend | Public booking frontend} and
+ * {@link http://localhost:3002/docs/features/promo-codes#frontend | Promo codes frontend}.
  */
 export function PublicBookingPage({ slug }: PublicBookingPageProps) {
   const publicBusinessQuery = usePublicBusiness(slug);
@@ -128,6 +136,16 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
   const [selectedDurationOption, setSelectedDurationOption] = useState('60');
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [confirmedBooking, setConfirmedBooking] = useState<ConfirmedPublicBooking | null>(null);
+  const {
+    promoCodeInput,
+    setPromoCodeInput,
+    appliedPromoCode,
+    promoError,
+    applyPromoCode,
+    clearPromoCode,
+    resetPromoCode,
+    rejectPromoCode,
+  } = useAppliedPromoCode();
 
   const business = publicBusinessQuery.data;
   const businessTimeZone = business?.timezone ?? 'Europe/Moscow';
@@ -188,7 +206,21 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
             new Date(selectedStart.startsAt).getTime() + Number(activeDurationOption) * 60_000,
           ).toISOString(),
         };
-  const quoteQuery = usePublicQuote(slug, selectedHallId, quoteInterval);
+  const quoteQuery = usePublicQuote(
+    slug,
+    selectedHallId,
+    quoteInterval,
+    appliedPromoCode ?? undefined,
+  );
+
+  useEffect(() => {
+    if (appliedPromoCode === null || !quoteQuery.isError || !isPromoCodeError(quoteQuery.error)) {
+      return;
+    }
+    rejectPromoCode(
+      getPromoCodeRejectionMessage(quoteQuery.error) ?? 'Промокод не применён к этой брони.',
+    );
+  }, [appliedPromoCode, quoteQuery.isError, quoteQuery.error, rejectPromoCode]);
 
   const todayLocalDate = getTodayDateInTimeZone(businessTimeZone);
   const quickDates = Array.from({ length: QUICK_DATE_COUNT }, (_, dayOffset) =>
@@ -217,10 +249,34 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
       </p>
     );
   } else if (quoteQuery.data !== undefined && quoteInterval !== null) {
+    const quoteData = quoteQuery.data;
+    let promoDiscountContent: ReactNode = null;
+    if (quoteData.discountAmount > 0) {
+      let discountCaption = 'Скидка';
+      if (appliedPromoCode !== null) {
+        discountCaption = `Скидка по промокоду ${appliedPromoCode}`;
+      }
+      promoDiscountContent = (
+        <div className="mt-xs flex flex-col gap-xs text-xs">
+          <p className="flex items-center justify-between gap-md text-muted-foreground">
+            <span>База</span>
+            <span>{formatKopecksAsRubles(quoteData.baseAmount)}</span>
+          </p>
+          <p className="flex items-center justify-between gap-md font-medium text-primary">
+            <span>{discountCaption}</span>
+            <span>−{formatKopecksAsRubles(quoteData.discountAmount)}</span>
+          </p>
+        </div>
+      );
+    } else if (appliedPromoCode !== null) {
+      promoDiscountContent = (
+        <p className="mt-xs text-xs text-muted-foreground">Промокод {appliedPromoCode} применён.</p>
+      );
+    }
     quoteSummaryContent = (
       <>
         <p className="mt-xs text-2xl font-bold text-foreground">
-          {formatKopecksAsRubles(quoteQuery.data.totalAmount)}
+          {formatKopecksAsRubles(quoteData.totalAmount)}
         </p>
         <p className="mt-xs text-xs text-muted-foreground">
           {formatLocalIntervalInTimeZone(
@@ -228,8 +284,9 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
             quoteInterval.endsAt,
             businessTimeZone,
           )}{' '}
-          · {formatDurationLabel(quoteQuery.data.totalMinutes)}
+          · {formatDurationLabel(quoteData.totalMinutes)}
         </p>
+        {promoDiscountContent}
       </>
     );
   } else {
@@ -337,6 +394,12 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
                     60_000,
                 ),
               )}
+              {confirmedBooking.booking.discountAmount > 0 ? (
+                <span className="mt-xs block text-xs font-normal text-muted-foreground">
+                  База {formatKopecksAsRubles(confirmedBooking.booking.baseAmount)} · скидка −
+                  {formatKopecksAsRubles(confirmedBooking.booking.discountAmount)}
+                </span>
+              ) : null}
             </dd>
           </div>
           <div className="rounded-control border border-border bg-background px-md py-2">
@@ -362,6 +425,7 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
               setConfirmedBooking(null);
               setSelectedStartIso(null);
               setIsCheckoutOpen(false);
+              resetPromoCode();
             }}
           >
             Забронировать ещё
@@ -462,11 +526,23 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
 
                 <div className="rounded-control border border-border bg-card px-md py-3 text-sm">
                   <p className="text-xs font-semibold tracking-wide text-primary uppercase">
-                    Стоимость
+                    {quoteQuery.data !== undefined && quoteQuery.data.discountAmount > 0
+                      ? 'Итого'
+                      : 'Стоимость'}
                   </p>
                   {quoteSummaryContent}
                 </div>
               </div>
+
+              <PromoCodeField
+                inputName="publicPromoCode"
+                promoCodeInput={promoCodeInput}
+                appliedPromoCode={appliedPromoCode}
+                promoError={promoError}
+                onPromoCodeInputChange={setPromoCodeInput}
+                onApply={applyPromoCode}
+                onClear={clearPromoCode}
+              />
 
               {quoteQuery.data !== undefined &&
               quoteQuery.data.segments.length > 0 &&
@@ -666,8 +742,11 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
           hallName={selectedHall.name}
           businessTimeZone={businessTimeZone}
           quoteInterval={quoteInterval}
+          quoteBaseAmount={quoteQuery.data.baseAmount}
+          quoteDiscountAmount={quoteQuery.data.discountAmount}
           quoteTotalAmount={quoteQuery.data.totalAmount}
           quoteTotalMinutes={quoteQuery.data.totalMinutes}
+          appliedPromoCode={appliedPromoCode}
           authSession={authSession}
           onOpenChange={(isOpen) => {
             if (!isOpen) {

@@ -10,11 +10,13 @@ import {
 import { Injectable } from '@nestjs/common';
 import { DomainError } from '../../common/errors/domain-error';
 import type { TenantScope } from '../../common/tenant/tenant-scope';
-import { type PricingRuleRow } from '../../database/schema';
+import { type PricingRuleRow, type PromoCodeRow } from '../../database/schema';
 import { BusinessesRepository } from '../businesses/businesses.repository';
 import { isIntervalWithinWorkingHours } from '../halls/domain/schedule';
 import { HallsRepository } from '../halls/halls.repository';
 import { HallsService, mapScheduleRows } from '../halls/halls.service';
+import { calculatePromoDiscountAmount } from '../promo-codes/domain/promo';
+import { PromoCodesService } from '../promo-codes/promo-codes.service';
 import { calculateQuote, validateQuoteInterval } from './domain/quote';
 import {
   assertValidPricingRule,
@@ -51,8 +53,9 @@ export function mapPricingRuleRow(pricingRuleRow: PricingRuleRow): PricingRule {
  *
  * @remarks Rules are managed by both `owner` and `admin` members of the business. The fallback base tariff rule
  * (all days, 00:00–24:00, threshold 0) can be edited but never deleted. Quote checks duration (30–1440 minutes),
- * hall working hours in the business timezone and pricing coverage; promo codes are applied starting from stage 8.
- * See {@link http://localhost:3002/docs/features/pricing | Pricing}.
+ * hall working hours in the business timezone, pricing coverage and, when `promoCode` is present, promo code
+ * eligibility (returning `PROMO_CODE_*` errors). See {@link http://localhost:3002/docs/features/pricing | Pricing}
+ * and {@link http://localhost:3002/docs/features/promo-codes#eligibility | Promo code eligibility}.
  */
 @Injectable()
 export class PricingService {
@@ -61,6 +64,7 @@ export class PricingService {
     private readonly hallsRepository: HallsRepository,
     private readonly hallsService: HallsService,
     private readonly businessesRepository: BusinessesRepository,
+    private readonly promoCodesService: PromoCodesService,
   ) {}
 
   /**
@@ -211,9 +215,9 @@ export class PricingService {
    *
    * @param tenantScope - Tenant scope resolved by `BusinessMemberGuard`.
    * @param quoteRequest - Validated `quoteRequestSchema` body `{ hallId, startsAt, endsAt, promoCode? }`.
-   * @returns `baseAmount`, zero `discountAmount`, `totalAmount = baseAmount`, `totalMinutes` and per-segment breakdown.
-   * @throws {DomainError} `HALL_NOT_FOUND`, `INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`.
-   * @remarks `promoCode` is accepted by the contract but ignored until stage 8 (`discountAmount = 0`). See {@link http://localhost:3002/docs/features/pricing#algorithm | Pricing algorithm}.
+   * @returns `baseAmount`, `discountAmount` (0 without promo code), `totalAmount = baseAmount − discountAmount`, `totalMinutes` and per-segment breakdown.
+   * @throws {DomainError} `HALL_NOT_FOUND`, `INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`, and promo code errors `PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`, `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT` (422) when `promoCode` is not applicable.
+   * @remarks The promo code is validated against the calculated `baseAmount`. See {@link http://localhost:3002/docs/features/pricing#algorithm | Pricing algorithm} and {@link http://localhost:3002/docs/features/promo-codes#booking | Promo codes in bookings}.
    */
   async quoteForAdmin(
     tenantScope: TenantScope,
@@ -230,6 +234,7 @@ export class PricingService {
       hall.id,
     );
     return this.buildQuote({
+      businessId: tenantScope.businessId,
       schedule: mapScheduleRows(scheduleRows),
       pricingRuleRows,
       businessTimeZone: businessRow.timezone,
@@ -238,13 +243,56 @@ export class PricingService {
   }
 
   /**
+   * Calculates a reschedule preview quote: the base price of the new interval with the booking's promo code
+   * recalculated without re-checking its eligibility.
+   *
+   * @param tenantScope - Tenant scope resolved by `BusinessMemberGuard`.
+   * @param rescheduleQuoteInput - Hall id of the booking, new interval `{ startsAt, endsAt }` and the locked promo code row (or `null`).
+   * @returns `baseAmount`, recalculated `discountAmount` (0 without a promo code), `totalAmount`, `totalMinutes` and per-segment breakdown.
+   * @throws {DomainError} `HALL_NOT_FOUND`, `INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`.
+   * @remarks Inactive, expired and exhausted promo codes still apply on reschedule because the code is already attached to the booking; `percent` is recalculated from the new base and `fixed` becomes `min(value, base)`. See {@link http://localhost:3002/docs/features/promo-codes#reschedule | Promo code reschedule policy}.
+   */
+  async quoteForReschedule(
+    tenantScope: TenantScope,
+    rescheduleQuoteInput: {
+      readonly hallId: string;
+      readonly startsAt: string;
+      readonly endsAt: string;
+      readonly promoCodeRow: PromoCodeRow | null;
+    },
+  ): Promise<QuoteResponse> {
+    const hall = await this.hallsService.getHall(tenantScope, rescheduleQuoteInput.hallId);
+    const businessRow = await this.businessesRepository.findById(tenantScope.businessId);
+    if (businessRow === undefined) {
+      throw new DomainError('BUSINESS_NOT_FOUND', 'Business not found');
+    }
+    const scheduleRows = await this.hallsRepository.listScheduleDays(hall.id);
+    const pricingRuleRows = await this.pricingRulesRepository.listByHall(
+      tenantScope.businessId,
+      hall.id,
+    );
+    return this.buildQuote({
+      businessId: tenantScope.businessId,
+      schedule: mapScheduleRows(scheduleRows),
+      pricingRuleRows,
+      businessTimeZone: businessRow.timezone,
+      quoteRequest: {
+        hallId: hall.id,
+        startsAt: rescheduleQuoteInput.startsAt,
+        endsAt: rescheduleQuoteInput.endsAt,
+      },
+      lockedPromoCodeRow: rescheduleQuoteInput.promoCodeRow,
+    });
+  }
+
+  /**
    * Calculates a public quote by business slug: only active halls of the business are available.
    *
    * @param slug - Public business slug.
    * @param quoteRequest - Validated `quoteRequestSchema` body `{ hallId, startsAt, endsAt, promoCode? }`.
-   * @returns `baseAmount`, zero `discountAmount`, `totalAmount = baseAmount`, `totalMinutes` and per-segment breakdown.
-   * @throws {DomainError} `BUSINESS_NOT_FOUND` for an unknown slug, `HALL_NOT_FOUND` for an unknown, foreign or inactive hall, quote validation errors (`INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`).
-   * @remarks Public endpoint is marked `@Public()` and is intended for the public booking page of stage 7. See {@link http://localhost:3002/docs/features/pricing#api | Pricing API}.
+   * @returns `baseAmount`, `discountAmount` (0 without promo code), `totalAmount = baseAmount − discountAmount`, `totalMinutes` and per-segment breakdown.
+   * @throws {DomainError} `BUSINESS_NOT_FOUND` for an unknown slug, `HALL_NOT_FOUND` for an unknown, foreign or inactive hall, quote validation errors (`INVALID_TIME_RANGE`, `BOOKING_DURATION_OUT_OF_RANGE`, `BOOKING_OUTSIDE_WORKING_HOURS`, `PRICING_RULE_MISSING`), and promo code errors `PROMO_CODE_*` (422).
+   * @remarks Public endpoint is marked `@Public()`; promo code eligibility is checked against the calculated `baseAmount` exactly like in the admin quote. See {@link http://localhost:3002/docs/features/pricing#api | Pricing API} and {@link http://localhost:3002/docs/features/promo-codes#booking | Promo codes in bookings}.
    */
   async quoteForPublic(slug: string, quoteRequest: QuoteRequest): Promise<QuoteResponse> {
     const businessRow = await this.businessesRepository.findBySlug(slug);
@@ -265,6 +313,7 @@ export class PricingService {
       hallRow.id,
     );
     return this.buildQuote({
+      businessId: businessRow.id,
       schedule: mapScheduleRows(scheduleRows),
       pricingRuleRows,
       businessTimeZone: businessRow.timezone,
@@ -292,12 +341,14 @@ export class PricingService {
     return ruleRow;
   }
 
-  private buildQuote(quoteInput: {
+  private async buildQuote(quoteInput: {
+    businessId: string;
     schedule: HallSchedule;
     pricingRuleRows: readonly PricingRuleRow[];
     businessTimeZone: string;
     quoteRequest: QuoteRequest;
-  }): QuoteResponse {
+    lockedPromoCodeRow?: PromoCodeRow | null;
+  }): Promise<QuoteResponse> {
     const startsAt = new Date(quoteInput.quoteRequest.startsAt);
     const endsAt = new Date(quoteInput.quoteRequest.endsAt);
     const quoteInterval = validateQuoteInterval(startsAt, endsAt);
@@ -322,10 +373,28 @@ export class PricingService {
       businessTimeZone: quoteInput.businessTimeZone,
     });
 
+    let discountAmount = 0;
+    if (quoteInput.lockedPromoCodeRow !== undefined) {
+      discountAmount =
+        quoteInput.lockedPromoCodeRow === null
+          ? 0
+          : calculatePromoDiscountAmount(
+              quoteInput.lockedPromoCodeRow,
+              quoteCalculation.baseAmount,
+            );
+    } else if (quoteInput.quoteRequest.promoCode !== undefined) {
+      const appliedPromoCode = await this.promoCodesService.resolvePromoCode({
+        businessId: quoteInput.businessId,
+        promoCode: quoteInput.quoteRequest.promoCode,
+        baseAmount: quoteCalculation.baseAmount,
+      });
+      discountAmount = appliedPromoCode.discountAmount;
+    }
+
     return {
       baseAmount: quoteCalculation.baseAmount,
-      discountAmount: 0,
-      totalAmount: quoteCalculation.baseAmount,
+      discountAmount,
+      totalAmount: quoteCalculation.baseAmount - discountAmount,
       totalMinutes: quoteCalculation.totalMinutes,
       segments: [...quoteCalculation.segments],
     };

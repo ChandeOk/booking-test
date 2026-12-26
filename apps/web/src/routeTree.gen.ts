@@ -22,6 +22,7 @@ import { Route as AdminBusinessIdRouteImport } from './routes/admin/$businessId'
 import { Route as BookSlugRouteImport } from './routes/book/$slug'
 import { Route as AdminBusinessIdIndexRouteImport } from './routes/admin/$businessId/index'
 import { Route as AdminBusinessIdCalendarRouteImport } from './routes/admin/$businessId/calendar'
+import { Route as AdminBusinessIdPromoCodesRouteImport } from './routes/admin/$businessId/promo-codes'
 import { Route as AdminBusinessIdSettingsRouteImport } from './routes/admin/$businessId/settings'
 import { Route as AdminBusinessIdHallsIndexRouteImport } from './routes/admin/$businessId/halls/index'
 import { Route as AdminBusinessIdHallsHallIdPricingRouteImport } from './routes/admin/$businessId/halls/$hallId/pricing'
@@ -92,6 +93,12 @@ const AdminBusinessIdCalendarRoute = AdminBusinessIdCalendarRouteImport.update({
   path: '/calendar',
   getParentRoute: () => AdminBusinessIdRoute,
 } as any)
+const AdminBusinessIdPromoCodesRoute =
+  AdminBusinessIdPromoCodesRouteImport.update({
+    id: '/promo-codes',
+    path: '/promo-codes',
+    getParentRoute: () => AdminBusinessIdRoute,
+  } as any)
 const AdminBusinessIdSettingsRoute = AdminBusinessIdSettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -129,6 +136,7 @@ export interface FileRoutesByFullPath {
   '/account/': typeof AccountIndexRoute
   '/admin/': typeof AdminIndexRoute
   '/admin/$businessId/calendar': typeof AdminBusinessIdCalendarRoute
+  '/admin/$businessId/promo-codes': typeof AdminBusinessIdPromoCodesRoute
   '/admin/$businessId/settings': typeof AdminBusinessIdSettingsRoute
   '/admin/$businessId/': typeof AdminBusinessIdIndexRoute
   '/admin/$businessId/halls/': typeof AdminBusinessIdHallsIndexRoute
@@ -145,6 +153,7 @@ export interface FileRoutesByTo {
   '/account': typeof AccountIndexRoute
   '/admin': typeof AdminIndexRoute
   '/admin/$businessId/calendar': typeof AdminBusinessIdCalendarRoute
+  '/admin/$businessId/promo-codes': typeof AdminBusinessIdPromoCodesRoute
   '/admin/$businessId/settings': typeof AdminBusinessIdSettingsRoute
   '/admin/$businessId': typeof AdminBusinessIdIndexRoute
   '/admin/$businessId/halls': typeof AdminBusinessIdHallsIndexRoute
@@ -165,6 +174,7 @@ export interface FileRoutesById {
   '/account/': typeof AccountIndexRoute
   '/admin/': typeof AdminIndexRoute
   '/admin/$businessId/calendar': typeof AdminBusinessIdCalendarRoute
+  '/admin/$businessId/promo-codes': typeof AdminBusinessIdPromoCodesRoute
   '/admin/$businessId/settings': typeof AdminBusinessIdSettingsRoute
   '/admin/$businessId/': typeof AdminBusinessIdIndexRoute
   '/admin/$businessId/halls/': typeof AdminBusinessIdHallsIndexRoute
@@ -186,6 +196,7 @@ export interface FileRouteTypes {
     | '/account/'
     | '/admin/'
     | '/admin/$businessId/calendar'
+    | '/admin/$businessId/promo-codes'
     | '/admin/$businessId/settings'
     | '/admin/$businessId/'
     | '/admin/$businessId/halls/'
@@ -202,6 +213,7 @@ export interface FileRouteTypes {
     | '/account'
     | '/admin'
     | '/admin/$businessId/calendar'
+    | '/admin/$businessId/promo-codes'
     | '/admin/$businessId/settings'
     | '/admin/$businessId'
     | '/admin/$businessId/halls'
@@ -221,6 +233,7 @@ export interface FileRouteTypes {
     | '/account/'
     | '/admin/'
     | '/admin/$businessId/calendar'
+    | '/admin/$businessId/promo-codes'
     | '/admin/$businessId/settings'
     | '/admin/$businessId/'
     | '/admin/$businessId/halls/'
@@ -331,6 +344,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminBusinessIdCalendarRouteImport
       parentRoute: typeof AdminBusinessIdRoute
     }
+    '/admin/$businessId/promo-codes': {
+      id: '/admin/$businessId/promo-codes'
+      path: '/promo-codes'
+      fullPath: '/admin/$businessId/promo-codes'
+      preLoaderRoute: typeof AdminBusinessIdPromoCodesRouteImport
+      parentRoute: typeof AdminBusinessIdRoute
+    }
     '/admin/$businessId/settings': {
       id: '/admin/$businessId/settings'
       path: '/settings'
@@ -377,6 +397,7 @@ const AccountRouteWithChildren =
 
 interface AdminBusinessIdRouteChildren {
   AdminBusinessIdCalendarRoute: typeof AdminBusinessIdCalendarRoute
+  AdminBusinessIdPromoCodesRoute: typeof AdminBusinessIdPromoCodesRoute
   AdminBusinessIdSettingsRoute: typeof AdminBusinessIdSettingsRoute
   AdminBusinessIdIndexRoute: typeof AdminBusinessIdIndexRoute
   AdminBusinessIdHallsIndexRoute: typeof AdminBusinessIdHallsIndexRoute
@@ -386,6 +407,7 @@ interface AdminBusinessIdRouteChildren {
 
 const AdminBusinessIdRouteChildren: AdminBusinessIdRouteChildren = {
   AdminBusinessIdCalendarRoute: AdminBusinessIdCalendarRoute,
+  AdminBusinessIdPromoCodesRoute: AdminBusinessIdPromoCodesRoute,
   AdminBusinessIdSettingsRoute: AdminBusinessIdSettingsRoute,
   AdminBusinessIdIndexRoute: AdminBusinessIdIndexRoute,
   AdminBusinessIdHallsIndexRoute: AdminBusinessIdHallsIndexRoute,

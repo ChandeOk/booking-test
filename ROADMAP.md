@@ -21,6 +21,7 @@
 - **Этап 5 (уточнено в сессии):** базовое правило зала можно редактировать целиком, но нельзя удалить (`is_fallback` + частичный unique-индекс, `DELETE` → `409 PRICING_RULE_CONFLICT`); `baseAmount = roundHalfUp(точная сумма «копейка × минута» / 60)`, сегменты округляются half-up, копеечный остаток распределяется с конца без отрицательных сумм (`Σ segments[].amount === baseAmount`); правила тарифов меняют `owner` и `admin`; публичная котировка без авторизации работает только для активного зала бизнеса по slug; ставка `0 ₽/час` разрешена; quote сразу проверяет длительность 30–1440 минут, рабочие часы зала и кратность интервала минуте.
 - **Этап 6 (уточнено в сессии):** админский API броней — только создание, перенос и отмена (статусы `completed`/`no_show` реализованы доменной моделью и unit-тестами, но не выставляются через API/UI); в сетке календаря отображаются только `confirmed`-брони; `promoCode` в запросах игнорируется до этапа 8 (`discountAmount = 0`, `promoCodeId = null`); ось времени динамическая — от минимального открытия до максимального закрытия отображаемых залов/дней с округлением до 30 минут (fallback 10:00–22:00); после проверки библиотек (UI SDK `Calendar`/`Timeline`, Schedule-X и FullCalendar с колонками залов — платные premium-модули, react-big-calendar без мультизалов) выбрана собственная сетка: день — колонки активных залов, неделя — 7 дней × подколонки залов на общей оси 30 минут с горизонтальным скроллом.
 - **Этап 7 (уточнено в сессии):** админские брони связываются с зарегистрированным пользователем по нормализованному `clientPhone` (`client_user_id` заполняется, если пользователь найден) и появляются в его личном кабинете; фильтры `/api/me/bookings`: `upcoming` = `confirmed` и `endsAt > now` (asc), `past` = `endsAt <= now` и не `cancelled` (desc), `cancelled` = `status = cancelled` (desc), по умолчанию `upcoming`; клиентская отмена: чужая/невалидная бронь → `404 BOOKING_NOT_FOUND`, не `confirmed` или уже началась → `409 INVALID_STATUS_TRANSITION`; публичный `GET /api/public/businesses/:slug` отдаёт `{ name, slug, timezone, halls: [{ id, name, description, capacity, baseHourlyRate, schedule }] }` только активных залов (базовая ставка включена); на `/book/$slug` выбор зала/даты/слота/длительности и цена — на странице, а оформление — в диалоге с шагами «имя и телефон → инлайн OTP → подтверждение с итоговой ценой», после успеха на странице показывается экран успеха.
+- **Этап 8 (уточнено в сессии):** `DELETE /api/businesses/:businessId/promo-codes/:promoCodeId` — мягкая деактивация (`is_active = false`; строка, `promo_redemptions` и привязанные брони сохраняются, вернуть код можно через `PATCH { isActive: true }`); управляют промокодами и `owner`, и `admin`; quote (админский и публичный) с неприменимым кодом отвечает `422` конкретным кодом `PROMO_CODE_*`; дубликат кода в бизнесе — новый код `PROMO_CODE_TAKEN` (`409 Conflict`); при переносе брони скидка пересчитывается тем же промокодом (`percent` — от новой базы half-up, `fixed` — `min(value, base)`) без перепроверки срока, лимита, активности и минимальной суммы, а `promo_redemptions.discount_amount` обновляется; в диалоге переноса код закреплён (поле только для чтения), для превью добавлен `POST /api/businesses/:businessId/bookings/:bookingId/quote`, пересчитывающий скидку закреплённого промокода; поле промокода дополнительно добавлено в калькулятор стоимости зала; все `PROMO_CODE_*`, кроме `PROMO_CODE_TAKEN`, отображены на `422` (включая неизвестный `promoCodeId` в админском CRUD).
 
 ---
 
@@ -446,31 +447,31 @@ flowchart LR
 **Зависит от:** этапов 5–7.
 **Результат этапа:** администратор управляет промокодами; промокод применяется при бронировании в админке и на публичной странице, скидка отображается в цене и корректно пересчитывается при переносе и отмене.
 
-- [ ] **Этап 8 завершён**
+- [x] **Этап 8 завершён** (26.12.2026)
 
 ### Backend
 
-- [ ] Миграции: `promo_codes` (`id`, `business_id`, `code` unique per business в нормализованном виде, `discount_type`: `percent` | `fixed`, `discount_value`, `valid_from`/`valid_to` nullable, `max_uses` nullable, `used_count` default 0, `min_booking_amount` nullable, `is_active`, timestamps) и `promo_redemptions` (`id`, `promo_code_id`, `booking_id` unique, `client_user_id` nullable, `discount_amount`, `created_at`, `released_at` nullable).
-- [ ] CRUD: `GET/POST /api/businesses/:businessId/promo-codes`, `PATCH/DELETE /api/businesses/:businessId/promo-codes/:promoCodeId`; валидация (`percent` 1–100, `fixed ≥ 0`, даты, лимиты), нормализация кода (trim + upper-case).
-- [ ] Доменные функции: проверка применимости (активен, срок, `used_count < max_uses`, `baseAmount ≥ min_booking_amount`); расчёт скидки (`percent`: half-up(`base × percent / 100`); `fixed`: `min(value, base)`); итог `total = base − discount ≥ 0`; один промокод на бронь.
-- [ ] Применение в админском и публичном создании брони и в quote (`promoCode?`): атомарное списание лимита (`UPDATE ... SET used_count = used_count + 1 WHERE ... RETURNING`), запись `promo_redemption` и брони в одной транзакции; ошибки `PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`, `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT`.
-- [ ] Политика переноса брони: базовая стоимость пересчитывается от нового интервала; скидка пересчитывается с тем же промокодом (`percent` — от новой базы, `fixed` — `min(value, base)`), срок и лимит повторно не проверяются (промокод уже закреплён за бронью); итог обновляется.
-- [ ] Политика отмены: `promo_redemption.released_at` заполняется, `used_count` уменьшается атомарно (не ниже 0); код снова доступен в пределах лимита.
+- [x] Миграции: `promo_codes` (`id`, `business_id`, `code` unique per business в нормализованном виде, `discount_type`: `percent` | `fixed`, `discount_value`, `valid_from`/`valid_to` nullable, `max_uses` nullable, `used_count` default 0, `min_booking_amount` nullable, `is_active`, timestamps) и `promo_redemptions` (`id`, `promo_code_id`, `booking_id` unique, `client_user_id` nullable, `discount_amount`, `created_at`, `released_at` nullable).
+- [x] CRUD: `GET/POST /api/businesses/:businessId/promo-codes`, `PATCH/DELETE /api/businesses/:businessId/promo-codes/:promoCodeId`; валидация (`percent` 1–100, `fixed ≥ 0`, даты, лимиты), нормализация кода (trim + upper-case).
+- [x] Доменные функции: проверка применимости (активен, срок, `used_count < max_uses`, `baseAmount ≥ min_booking_amount`); расчёт скидки (`percent`: half-up(`base × percent / 100`); `fixed`: `min(value, base)`); итог `total = base − discount ≥ 0`; один промокод на бронь.
+- [x] Применение в админском и публичном создании брони и в quote (`promoCode?`): атомарное списание лимита (`UPDATE ... SET used_count = used_count + 1 WHERE ... RETURNING`), запись `promo_redemption` и брони в одной транзакции; ошибки `PROMO_CODE_NOT_FOUND`, `PROMO_CODE_INACTIVE`, `PROMO_CODE_EXPIRED`, `PROMO_CODE_LIMIT_REACHED`, `PROMO_CODE_MIN_AMOUNT`.
+- [x] Политика переноса брони: базовая стоимость пересчитывается от нового интервала; скидка пересчитывается с тем же промокодом (`percent` — от новой базы, `fixed` — `min(value, base)`), срок и лимит повторно не проверяются (промокод уже закреплён за бронью); итог обновляется.
+- [x] Политика отмены: `promo_redemption.released_at` заполняется, `used_count` уменьшается атомарно (не ниже 0); код снова доступен в пределах лимита.
 
 ### Frontend
 
-- [ ] `/admin/$businessId/promo-codes`: список (код, тип, значение, срок, использование `used/max`, активность), создание/редактирование/деактивация, копирование кода, понятные ошибки валидации.
-- [ ] Поле промокода в диалогах создания/переноса брони админом и на публичной странице: пересчёт quote с показом «Скидка −X ₽» и «Итого Y ₽», понятные ошибки, сброс скидки при удалении кода.
-- [ ] Отображение скидки в карточке брони календаря, списке броней и в `/account/bookings`.
+- [x] `/admin/$businessId/promo-codes`: список (код, тип, значение, срок, использование `used/max`, активность), создание/редактирование/деактивация, копирование кода, понятные ошибки валидации.
+- [x] Поле промокода в диалогах создания/переноса брони админом и на публичной странице: пересчёт quote с показом «Скидка −X ₽» и «Итого Y ₽», понятные ошибки, сброс скидки при удалении кода.
+- [x] Отображение скидки в карточке брони календаря, списке броней и в `/account/bookings`.
 
 ### Тесты
 
-- [ ] Unit-тесты расчёта скидок (Vitest): percent и fixed, округление half-up, скидка больше базы (итог 0), `min_booking_amount`, лимит использований, повторное использование, отмена освобождает лимит, перенос пересчитывает скидку, неактивный/просроченный код.
+- [x] Unit-тесты расчёта скидок (Vitest): percent и fixed, округление half-up, скидка больше базы (итог 0), `min_booking_amount`, лимит использований, повторное использование, отмена освобождает лимит, перенос пересчитывает скидку, неактивный/просроченный код.
 
 ### Документация и TSDoc
 
-- [ ] Fumadocs `features/promo-codes`: модель, типы скидок, правила применимости, политика переноса и отмены, лимиты, ошибки, примеры.
-- [ ] TSDoc с `{@link http://localhost:3002/docs/features/promo-codes}` у функций расчёта/применения скидок и сервиса промокодов.
+- [x] Fumadocs `features/promo-codes`: модель, типы скидок, правила применимости, политика переноса и отмены, лимиты, ошибки, примеры.
+- [x] TSDoc с `{@link http://localhost:3002/docs/features/promo-codes}` у функций расчёта/применения скидок и сервиса промокодов.
 
 ---
 
