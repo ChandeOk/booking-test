@@ -18,7 +18,7 @@ export function ToastRegion() {
   return (
     <UiToastRegion side="bottom" align="end">
       {() => (
-        <Toast className="flex w-full max-w-sm items-start gap-md rounded-card border border-border bg-card p-md text-card-foreground shadow-lg">
+        <Toast className="flex w-full items-start gap-md rounded-card border border-border bg-card p-md text-card-foreground shadow-lg">
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <ToastTitle className="text-sm font-semibold text-foreground" />
             <ToastDescription className="text-sm text-muted-foreground" />
