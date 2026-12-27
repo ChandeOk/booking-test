@@ -6,9 +6,14 @@
  * @remarks See {@link http://localhost:3002/docs/features/auth#phone | Phone normalization}.
  */
 export function extractNationalPhoneDigits(rawInput: string): string {
-  let digits = rawInput.replace(/\D/g, '');
-  if (digits.length > 10 && (digits.startsWith('7') || digits.startsWith('8'))) {
+  const trimmedInput = rawInput.trim();
+  let digits = trimmedInput.replace(/\D/g, '');
+  if (trimmedInput.startsWith('+7')) {
     digits = digits.slice(1);
+  } else if (digits.length > 10 && (digits.startsWith('7') || digits.startsWith('8'))) {
+    digits = digits.slice(1);
+  } else if (digits === '7' || digits === '8') {
+    digits = '';
   }
   return digits.slice(0, 10);
 }

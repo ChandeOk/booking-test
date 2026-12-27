@@ -626,3 +626,15 @@
 - **Где отражено:** `apps/web/src/routes/{index,ui-kit,login,onboarding}.tsx`,
   `apps/web/src/features/public-booking/public-booking-page.tsx`,
   `apps/web/src/components/layouts/loading-skeletons.tsx`, `apps/docs/app/(home)/page.tsx`, `REVS.md`.
+
+### 21. Исправлена маска ввода телефона (27.12.2026, 07:58 UTC)
+
+- **Правка пользователя:** «Некорректно работает поле ввода номера телефона (добавляет 7)».
+- **Что сделано:** в `extractNationalPhoneDigits` префикс `+7` теперь отбрасывается сразу, пока
+  значение начинается с `+7`, а не только после набора 11 цифр; одиночные введённые `7`/`8`
+  трактуются как код страны/префикс. При посимвольном вводе `9000000001` маска сразу даёт
+  `+7 (900) 000-00-01` без лишней `7`; вставка `8 (900) 000-00-01`, `+7 900 000-00-01`,
+  `79000000001`, `9000000001` также нормализуется. Исправление действует для `/login`,
+  публичного чекаута и формы админской брони (общий `formatRussianPhoneInput`).
+- **Проверено:** `pnpm lint`, `pnpm typecheck`, `pnpm build`.
+- **Где отражено:** `apps/web/src/features/auth/phone-format.ts`, `REVS.md`.
