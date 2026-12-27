@@ -305,7 +305,7 @@ function OnboardingPage() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-4xl flex-col gap-lg">
+    <div className="flex w-full flex-col gap-lg">
       <header className="flex flex-wrap items-center justify-between gap-md rounded-card border border-border bg-card p-lg shadow-sm">
         <div>
           <p className="text-xs font-semibold tracking-wide text-primary uppercase">Онбординг</p>

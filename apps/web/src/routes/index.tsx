@@ -32,10 +32,10 @@ function HomePage() {
         <p className="text-sm font-semibold tracking-wide text-primary uppercase">
           Прототип SaaS-платформы · аренда залов
         </p>
-        <h1 className="mt-md max-w-3xl text-3xl leading-tight font-bold text-foreground md:text-5xl">
+        <h1 className="mt-md text-3xl leading-tight font-bold text-foreground md:text-5xl">
           Онлайн-бронирование и управление арендой залов
         </h1>
-        <p className="mt-md max-w-2xl text-base leading-relaxed text-muted-foreground md:text-lg">
+        <p className="mt-md text-base leading-relaxed text-muted-foreground md:text-lg">
           Прототип облачной платформы для сервисного бизнеса: единый календарь всех залов, гибкие
           тарифы, самостоятельное бронирование клиентом, промокоды и двусторонний обмен событиями.
           Вход по номеру телефона с тестовым кодом 0000, защищённые сессии и проверенные негативные

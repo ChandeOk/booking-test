@@ -11,10 +11,10 @@ export default function HomePage() {
       <p className="mb-3 text-sm font-semibold tracking-wide text-fd-primary uppercase">
         Hall Booking
       </p>
-      <h1 className="mb-4 max-w-2xl text-3xl font-bold md:text-5xl">
+      <h1 className="mb-4 text-3xl font-bold md:text-5xl">
         Документация платформы бронирования залов
       </h1>
-      <p className="mb-8 max-w-xl text-base text-fd-muted-foreground">
+      <p className="mb-8 text-base text-fd-muted-foreground">
         Архитектура, доменная модель, правила разработки, обзоры этапов и инструкции по запуску
         прототипа.
       </p>

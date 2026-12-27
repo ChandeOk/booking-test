@@ -749,7 +749,7 @@ export function PublicBookingPage({ slug }: PublicBookingPageProps) {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-lg">
+    <div className="flex w-full flex-col gap-lg">
       {bookingContent}
 
       {isCheckoutOpen &&

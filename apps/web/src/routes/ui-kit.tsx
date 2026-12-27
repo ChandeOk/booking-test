@@ -68,7 +68,7 @@ function UiKitPage() {
       <header className="flex flex-col gap-sm">
         <p className="text-sm font-semibold tracking-wide text-primary uppercase">Дизайн-система</p>
         <h1 className="text-3xl font-bold text-foreground">Витрина компонентов</h1>
-        <p className="max-w-2xl text-base text-muted-foreground">
+        <p className="text-base text-muted-foreground">
           Базовые компоненты на поведениях UI SDK и Tailwind-токенах из
           <code className="mx-1 rounded-control bg-muted px-1.5 py-0.5 text-sm text-foreground">
             design-system/hall-booking/MASTER.md
@@ -91,7 +91,7 @@ function UiKitPage() {
 
       <section className="rounded-card border border-border bg-card p-lg shadow-sm">
         <h2 className="text-lg font-semibold text-foreground">Поля ввода</h2>
-        <div className="mt-md grid max-w-md gap-md">
+        <div className="mt-md grid gap-md">
           <Field name="hallName">
             <FieldLabel>Название зала</FieldLabel>
             <Input placeholder="Например, Зал «А»" />
@@ -214,7 +214,7 @@ function UiKitPage() {
       <section className="grid gap-lg md:grid-cols-2">
         <div className="rounded-card border border-border bg-card p-lg shadow-sm">
           <h2 className="text-lg font-semibold text-foreground">Выпадающий список</h2>
-          <div className="mt-md max-w-sm">
+          <div className="mt-md">
             <Select>
               <SelectLabel>Зал</SelectLabel>
               <SelectTrigger>
@@ -229,7 +229,7 @@ function UiKitPage() {
               </SelectContent>
             </Select>
           </div>
-          <div className="mt-lg max-w-sm">
+          <div className="mt-lg">
             <Combobox>
               <ComboboxLabel>Поиск зала</ComboboxLabel>
               <ComboboxInput placeholder="Начните вводить название…" />

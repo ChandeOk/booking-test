@@ -607,3 +607,22 @@
     сохранением данных; повторный `down -v` → `up --build -d` с автоматическими миграциями и seed;
     web/docs/mock-external отвечают `200`.
 - **Где отражено:** `LOCAL_RUN.md`, `README.md`, `AGENTS.md`, `REVS.md`.
+
+### 20. Аудит и удаление лишних ограничений ширины (27.12.2026, 07:44 UTC)
+
+- **Правка пользователя:** «Проверь стили. Много где используется max-w-md или max-w-2xl и в таком
+  духе, там где не должно быть, например в тексте на главной и странице компонентов. Исправь».
+- **Что сделано:**
+  - убраны лишние `max-w-3xl`/`max-w-2xl` у заголовка и текста на главной web (`routes/index.tsx`)
+    и документации (`apps/docs/app/(home)/page.tsx`), `max-w-2xl` у вступления витрины компонентов,
+    `max-w-md` у сетки полей и `max-w-sm` у примеров Select/Combobox на `/ui-kit`;
+  - убраны искусственные ограничения ширины страниц: `max-w-md` у `/login`, `max-w-4xl` у
+    `/onboarding`, `max-w-5xl` у публичной страницы бронирования и её скелетона, `max-w-xl` у
+    строки текста в общем скелетоне страницы;
+  - оставлены обоснованные ограничения: общий контейнер `max-w-6xl`, компактные карточки
+    ошибок/404, тосты (`max-w-sm`), обрезка таблиц/ссылок (`max-w-64`/`max-w-56`/`max-w-full`) и
+    адаптивный `max-w-full` у скелетона;
+  - проверено: `pnpm lint`, `pnpm typecheck`, `pnpm build`.
+- **Где отражено:** `apps/web/src/routes/{index,ui-kit,login,onboarding}.tsx`,
+  `apps/web/src/features/public-booking/public-booking-page.tsx`,
+  `apps/web/src/components/layouts/loading-skeletons.tsx`, `apps/docs/app/(home)/page.tsx`, `REVS.md`.

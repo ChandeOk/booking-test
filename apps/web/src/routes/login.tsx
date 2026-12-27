@@ -139,7 +139,7 @@ function LoginPage() {
   const isPhoneStep = loginStep === 'phone';
 
   return (
-    <div className="mx-auto flex w-full max-w-md flex-col gap-lg">
+    <div className="flex w-full flex-col gap-lg">
       <header className="flex flex-col gap-sm text-center">
         <p className="text-sm font-semibold tracking-wide text-primary uppercase">Личный кабинет</p>
         <h1 className="text-3xl font-bold text-foreground">Вход по номеру телефона</h1>
